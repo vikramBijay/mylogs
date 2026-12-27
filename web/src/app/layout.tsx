@@ -57,7 +57,7 @@ export default function RootLayout({
       lang="en"
       className={`${plusJakartaSans.variable} ${cormorantGaramond.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="font-sans antialiased">
+      <body className="font-sans antialiased" suppressHydrationWarning>
         <ServiceWorkerRegistrar />
         <AmbientBackdrop />
         <div className="relative z-10 flex min-h-dvh flex-col">

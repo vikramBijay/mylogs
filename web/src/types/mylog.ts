@@ -39,6 +39,25 @@ export interface LocalPost {
 
 export type MediaBlobKind = "original" | "optimized" | "avatar_original" | "avatar_optimized";
 
+export type MediaVariant = "orig" | "thumb_480" | "full_1600";
+export type MediaIndexStatus = "missing" | "downloading" | "cached" | "failed";
+
+export interface MediaIndexRecord {
+  key: string;
+  entity: "post" | "avatar";
+  entityId: string;
+  photoClientId: string;
+  variant: MediaVariant;
+  path: string;
+  bytes: number;
+  mimeType: string;
+  status: MediaIndexStatus;
+  attempts: number;
+  nextRetryAt: string;
+  lastError: string | null;
+  updatedAt: string;
+}
+
 export interface MediaBlobRecord {
   key: string;
   kind: MediaBlobKind;

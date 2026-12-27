@@ -1,4 +1,3 @@
-import { buildOptimizedImageUrl } from "@/lib/images/cloudinary";
 import { createClientId, indexedDbStorage } from "@/lib/storage/indexeddb";
 import type {
   CloudSyncSnapshot,
@@ -8,27 +7,32 @@ import type {
   SyncQueueItem,
 } from "@/types/mylog";
 import { CloudApiError, cloudApi, uploadOriginalToCloudinary } from "./apiClient";
+import {
+  MediaCacheManager,
+  avatarFullBlobKey,
+  avatarOptimizedBlobKey,
+  avatarOriginalBlobKey,
+  defaultNetworkProbe,
+  fullImageBlobKey,
+  originalBlobKey,
+  thumbnailBlobKey,
+} from "./mediaCache";
+
+export {
+  avatarFullBlobKey,
+  avatarOptimizedBlobKey,
+  avatarOriginalBlobKey,
+  fullImageBlobKey,
+  originalBlobKey,
+  thumbnailBlobKey,
+};
+
+export const mediaCacheManager = new MediaCacheManager(indexedDbStorage);
 
 const LAST_SYNCED_META_KEY = "last_synced_at";
 const BASE_BACKOFF_MS = 4000;
 const MAX_BACKOFF_MS = 5 * 60 * 1000;
 const DELTA_PULL_COOLDOWN_MS = 60 * 1000;
-
-export function originalBlobKey(postClientId: string, photoClientId: string): string {
-  return `post:${postClientId}:orig:${photoClientId}`;
-}
-
-export function optimizedBlobKey(postClientId: string, photoClientId: string): string {
-  return `post:${postClientId}:opt:${photoClientId}`;
-}
-
-export function avatarOriginalBlobKey(photoClientId: string): string {
-  return `avatar:orig:${photoClientId}`;
-}
-
-export function avatarOptimizedBlobKey(photoClientId: string): string {
-  return `avatar:opt:${photoClientId}`;
-}
 
 type Listener = () => void;
 
@@ -187,7 +191,6 @@ export class SyncEngine {
       (item) => item.entity === "post" && item.entityId === clientId && item.action === "upsert"
     );
 
-    // If the post has not synced yet, its upcoming upsert reads the latest caption from IndexedDB.
     if (hasPendingCreate) {
       await this.refreshQueueCounts();
       if (this.authenticated) {
@@ -196,7 +199,6 @@ export class SyncEngine {
       return;
     }
 
-    // Coalesce repeated offline caption edits into one operation.
     for (const item of items) {
       if (item.entity === "post" && item.entityId === clientId && item.action === "update") {
         await indexedDbStorage.deleteQueueItem(item.opId);
@@ -239,6 +241,7 @@ export class SyncEngine {
 
     await indexedDbStorage.deleteQueueItemsForEntity("post", post.clientId);
     await indexedDbStorage.deleteMediaBlobsByPrefix(`post:${post.clientId}:`);
+    await indexedDbStorage.deleteMediaIndexByPrefix(`post:${post.clientId}:`);
 
     if (wasOnlyLocal && post.photos.every((photo) => !photo.originalUrl)) {
       await indexedDbStorage.deletePostRecord(post.clientId);
@@ -274,27 +277,39 @@ export class SyncEngine {
     }
   }
 
-  private async cacheOptimizedImage(key: string, photo: PhotoAsset, maxWidth: number): Promise<void> {
-    const optimizedUrl = buildOptimizedImageUrl(photo, maxWidth);
-    if (!optimizedUrl) {
-      return;
-    }
-    try {
-      const response = await fetch(optimizedUrl);
-      if (!response.ok) {
-        return;
+  private async cacheUploadedPostAndMaybeEvictOriginals(post: LocalPost): Promise<void> {
+    const allowFull = defaultNetworkProbe.isUnmeteredWifi();
+
+    for (const photo of post.photos) {
+      const thumbTask = {
+        key: thumbnailBlobKey(post.clientId, photo.clientId),
+        entity: "post" as const,
+        entityId: post.clientId,
+        photo,
+        variant: "thumb_480" as const,
+        maxWidth: 480,
+      };
+      const thumbOk = await mediaCacheManager.ensureCached(thumbTask, { ignoreBackoff: true });
+
+      let fullOk = true;
+      if (allowFull) {
+        const fullTask = {
+          key: fullImageBlobKey(post.clientId, photo.clientId),
+          entity: "post" as const,
+          entityId: post.clientId,
+          photo,
+          variant: "full_1600" as const,
+          maxWidth: 1600,
+        };
+        fullOk = await mediaCacheManager.ensureCached(fullTask, { ignoreBackoff: true });
       }
-      const blob = await response.blob();
-      await indexedDbStorage.putMediaBlob({
-        key,
-        kind: maxWidth <= 400 ? "avatar_optimized" : "optimized",
-        blob,
-        mimeType: blob.type || "image/webp",
-        originalFilename: photo.originalFilename,
-        updatedAt: new Date().toISOString(),
-      });
-    } catch {
-      // Non-fatal: UI falls back to remote optimized URL or local original blob.
+
+      // Only evict the local original once the required cached display versions are verified on disk.
+      if (thumbOk && fullOk) {
+        const origKey = originalBlobKey(post.clientId, photo.clientId);
+        await indexedDbStorage.deleteMediaBlob(origKey);
+        await indexedDbStorage.deleteMediaIndex(origKey);
+      }
     }
   }
 
@@ -336,10 +351,6 @@ export class SyncEngine {
         ...(avatarToSend !== undefined ? { avatar: avatarToSend } : {}),
       });
 
-      if (profile.avatarPendingBlobKey) {
-        await indexedDbStorage.deleteMediaBlob(profile.avatarPendingBlobKey);
-      }
-
       const nextProfile: LocalProfile = {
         ...profile,
         name: remote.name,
@@ -355,11 +366,24 @@ export class SyncEngine {
       await indexedDbStorage.saveProfile(nextProfile);
 
       if (remote.avatar) {
-        void this.cacheOptimizedImage(
-          avatarOptimizedBlobKey(remote.avatar.clientId),
-          remote.avatar,
-          400
+        const avatarTasks = mediaCacheManager.buildAvatarTasks(
+          nextProfile,
+          defaultNetworkProbe.isUnmeteredWifi()
         );
+        let allRequiredOk = true;
+        for (const task of avatarTasks) {
+          const ok = await mediaCacheManager.ensureCached(task, { ignoreBackoff: true });
+          if (!ok) {
+            allRequiredOk = false;
+          }
+        }
+        if (allRequiredOk && profile.avatarPendingBlobKey) {
+          await indexedDbStorage.deleteMediaBlob(profile.avatarPendingBlobKey);
+          await indexedDbStorage.deleteMediaIndex(profile.avatarPendingBlobKey);
+        }
+      } else if (profile.avatarPendingBlobKey) {
+        await indexedDbStorage.deleteMediaBlob(profile.avatarPendingBlobKey);
+        await indexedDbStorage.deleteMediaIndex(profile.avatarPendingBlobKey);
       }
       return;
     }
@@ -404,7 +428,6 @@ export class SyncEngine {
         uploadedPhotos.push(uploadedAsset);
       }
 
-      // Check post wasn't deleted while photos were uploading.
       const latestLocal = await indexedDbStorage.getPost(post.clientId);
       if (!latestLocal || latestLocal.deletedAt) {
         await cloudApi.deletePost(post.clientId, createClientId("op"));
@@ -419,7 +442,7 @@ export class SyncEngine {
         photos: uploadedPhotos,
       });
 
-      await indexedDbStorage.savePost({
+      const syncedPost: LocalPost = {
         clientId: remote.clientId,
         caption: remote.caption,
         originalUploadDate: remote.originalUploadDate,
@@ -429,17 +452,11 @@ export class SyncEngine {
         lastError: null,
         updatedAt: remote.updatedAt,
         version: remote.version,
-      });
+      };
+      await indexedDbStorage.savePost(syncedPost);
 
-      // Evict redundant local original blobs after cloud confirmation, caching optimized copies.
-      for (const photo of remote.photos) {
-        await indexedDbStorage.deleteMediaBlob(originalBlobKey(remote.clientId, photo.clientId));
-        void this.cacheOptimizedImage(
-          optimizedBlobKey(remote.clientId, photo.clientId),
-          photo,
-          1080
-        );
-      }
+      // Cache w_480 (and w_1600 on Wi-Fi) BEFORE evicting the temporary local original blob.
+      void this.cacheUploadedPostAndMaybeEvictOriginals(syncedPost);
       return;
     }
 
@@ -467,6 +484,7 @@ export class SyncEngine {
       await cloudApi.deletePost(item.entityId, item.opId);
       await indexedDbStorage.deletePostRecord(item.entityId);
       await indexedDbStorage.deleteMediaBlobsByPrefix(`post:${item.entityId}:`);
+      await indexedDbStorage.deleteMediaIndexByPrefix(`post:${item.entityId}:`);
     }
   }
 
@@ -476,7 +494,8 @@ export class SyncEngine {
       return;
     }
 
-    const since = await indexedDbStorage.getMeta(LAST_SYNCED_META_KEY);
+    const rawSince = await indexedDbStorage.getMeta(LAST_SYNCED_META_KEY);
+    const since = rawSince ? rawSince : null;
     const delta = await cloudApi.pullSyncDelta(since);
     this.lastDeltaPullMs = nowMs;
 
@@ -506,14 +525,6 @@ export class SyncEngine {
           updatedAt: delta.profile.updatedAt,
           version: delta.profile.version,
         });
-
-        if (delta.profile.avatar) {
-          void this.cacheOptimizedImage(
-            avatarOptimizedBlobKey(delta.profile.avatar.clientId),
-            delta.profile.avatar,
-            400
-          );
-        }
       }
     }
 
@@ -525,6 +536,7 @@ export class SyncEngine {
       if (remotePost.deletedAt) {
         await indexedDbStorage.deletePostRecord(remotePost.clientId);
         await indexedDbStorage.deleteMediaBlobsByPrefix(`post:${remotePost.clientId}:`);
+        await indexedDbStorage.deleteMediaIndexByPrefix(`post:${remotePost.clientId}:`);
         continue;
       }
 
@@ -539,20 +551,83 @@ export class SyncEngine {
         updatedAt: remotePost.updatedAt,
         version: remotePost.version,
       });
-
-      for (const photo of remotePost.photos) {
-        const optKey = optimizedBlobKey(remotePost.clientId, photo.clientId);
-        const existingOpt = await indexedDbStorage.getMediaBlob(optKey);
-        if (!existingOpt) {
-          void this.cacheOptimizedImage(optKey, photo, 1080);
-        }
-      }
     }
 
     await indexedDbStorage.setMeta(LAST_SYNCED_META_KEY, delta.serverTime);
+
+    // Run idempotent repair sweep across ALL local synced profile + posts:
+    // - Skips already-cached avatar & post image versions (fixes duplicate avatar download gap!)
+    // - Restores missing w_480 thumbnails first
+    // - Restores missing w_1600 full-screen images in background on Wi-Fi only
+    const [latestProfile, latestPosts] = await Promise.all([
+      indexedDbStorage.getProfile(),
+      indexedDbStorage.listPosts(),
+    ]);
+    void mediaCacheManager.runRepairSweep(latestProfile, latestPosts);
   }
 
-  public async flush(options: { pullDelta?: boolean; forceDelta?: boolean } = {}): Promise<void> {
+  public async retryAllNow(): Promise<void> {
+    if (!this.authenticated) {
+      await this.refreshQueueCounts();
+      return;
+    }
+    const items = await indexedDbStorage.listQueueItems();
+    const now = new Date().toISOString();
+    for (const item of items) {
+      if (item.attempts > 0 || item.status === "failed") {
+        await indexedDbStorage.putQueueItem({
+          ...item,
+          status: "pending",
+          nextRetryAt: now,
+          lastError: null,
+        });
+      }
+    }
+    await this.flush({ pullDelta: true, forceDelta: true, ignoreBackoff: true });
+  }
+
+  public async clearSyncedCacheOnly(): Promise<void> {
+    const queue = await indexedDbStorage.listQueueItems();
+    if (queue.length > 0) {
+      // Never wipe local data while unsynced operations remain in the outbox.
+      return;
+    }
+    const [profile, posts] = await Promise.all([
+      indexedDbStorage.getProfile(),
+      indexedDbStorage.listPosts(),
+    ]);
+    if (profile?.avatarPendingBlobKey) {
+      return;
+    }
+    await indexedDbStorage.deleteMediaBlobsByPrefix("avatar:");
+    await indexedDbStorage.deleteMediaIndexByPrefix("avatar:");
+    for (const post of posts) {
+      await indexedDbStorage.deletePostRecord(post.clientId);
+      await indexedDbStorage.deleteMediaBlobsByPrefix(`post:${post.clientId}:`);
+      await indexedDbStorage.deleteMediaIndexByPrefix(`post:${post.clientId}:`);
+    }
+    if (profile) {
+      await indexedDbStorage.saveProfile({
+        id: "owner",
+        name: "My Archive",
+        bio: "",
+        avatar: null,
+        avatarPendingBlobKey: null,
+        avatarClearedPending: false,
+        syncStatus: "local",
+        lastError: null,
+        updatedAt: new Date(0).toISOString(),
+        version: 0,
+      });
+    }
+    await indexedDbStorage.setMeta(LAST_SYNCED_META_KEY, "");
+    this.lastDeltaPullMs = 0;
+    await this.refreshQueueCounts();
+  }
+
+  public async flush(
+    options: { pullDelta?: boolean; forceDelta?: boolean; ignoreBackoff?: boolean } = {}
+  ): Promise<void> {
     if (!this.authenticated) {
       await this.refreshQueueCounts();
       return;
@@ -575,6 +650,8 @@ export class SyncEngine {
       let sawError: string | null = null;
 
       try {
+        await mediaCacheManager.recoverInterruptedDownloads();
+
         const items = await indexedDbStorage.listQueueItems();
         const now = Date.now();
 
@@ -584,7 +661,7 @@ export class SyncEngine {
           }
 
           const nextRetryMs = new Date(item.nextRetryAt).getTime();
-          if (item.attempts > 0 && nextRetryMs > now) {
+          if (!options.ignoreBackoff && item.attempts > 0 && nextRetryMs > now) {
             const waitMs = nextRetryMs - now;
             shortestRetryMs =
               shortestRetryMs === null ? waitMs : Math.min(shortestRetryMs, waitMs);
@@ -598,7 +675,6 @@ export class SyncEngine {
             await indexedDbStorage.deleteQueueItem(item.opId);
           } catch (error) {
             if (error instanceof CloudApiError && error.status === 401) {
-              // Preserve local queue untouched and pause sync cleanly until re-login.
               await indexedDbStorage.putQueueItem({
                 ...item,
                 status: "pending",
@@ -673,7 +749,6 @@ export class SyncEngine {
       }
     };
 
-    // Guard against concurrent double-flushes across multiple browser tabs.
     if (typeof navigator !== "undefined" && navigator.locks?.request) {
       await navigator.locks.request("mylog-sync-flush", { ifAvailable: true }, async (lock) => {
         if (!lock) {

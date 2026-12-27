@@ -32,6 +32,11 @@ export default function ProfileMemoriesPage() {
     [data.posts, selectedPostId]
   );
 
+  const handleSignOut = async () => {
+    await auth.signOut();
+    await data.clearSyncedCacheOnLogout();
+  };
+
   return (
     <div
       className="mx-auto flex w-full max-w-5xl flex-1 flex-col"
@@ -50,7 +55,8 @@ export default function ProfileMemoriesPage() {
           onUpdateAvatar={data.updateProfileAvatar}
           onOpenComposer={() => setComposerOpen(true)}
           onOpenSignIn={() => setSignInOpen(true)}
-          onSignOut={() => void auth.signOut()}
+          onSignOut={() => void handleSignOut()}
+          onSyncNow={data.syncNow}
         />
       </motion.div>
 
@@ -63,7 +69,7 @@ export default function ProfileMemoriesPage() {
             ))}
           </div>
         ) : data.posts.length === 0 ? (
-          <div className="mx-auto mt-4 flex w-[calc(100%-2rem)] max-w-sm flex-col items-center justify-center rounded-2xl border border-white/[0.09] bg-[#041120]/46 px-7 py-12 text-center backdrop-blur-md">
+          <div className="mx-auto mt-2 flex w-[calc(100%-2rem)] max-w-sm flex-col items-center justify-center rounded-2xl border border-white/[0.09] bg-[#041120]/46 px-6 py-8 text-center backdrop-blur-md">
             <div className="relative flex h-16 w-16 items-center justify-center">
               <span
                 aria-hidden="true"

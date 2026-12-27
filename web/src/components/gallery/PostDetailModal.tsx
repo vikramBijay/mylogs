@@ -13,11 +13,16 @@ import {
 } from "lucide-react";
 import { useResolvedImageUrl } from "@/hooks/useResolvedImageUrl";
 import {
+  IMAGE_WIDTHS,
   buildOriginalDownloadUrl,
   triggerBlobDownload,
 } from "@/lib/images/cloudinary";
 import { indexedDbStorage } from "@/lib/storage/indexeddb";
-import { optimizedBlobKey, originalBlobKey } from "@/lib/sync/engine";
+import {
+  fullImageBlobKey,
+  originalBlobKey,
+  thumbnailBlobKey,
+} from "@/lib/sync/engine";
 import type { LocalPost } from "@/types/mylog";
 
 interface PostDetailModalProps {
@@ -64,17 +69,27 @@ export function PostDetailModal({
 
   const currentPhoto = post?.photos[activeIndex] ?? post?.photos[0] ?? null;
 
+  // Full-screen viewer uses w_1600 (cached on demand); falls back to cached w_480 while loading or offline.
+  // Original downloads remain strictly separate via originalBlobKey / buildOriginalDownloadUrl.
   const displayUrl = useResolvedImageUrl({
     photo: currentPhoto,
     localOptimizedKey:
       post && currentPhoto
-        ? optimizedBlobKey(post.clientId, currentPhoto.clientId)
+        ? fullImageBlobKey(post.clientId, currentPhoto.clientId)
         : null,
     localOriginalKey:
       post && currentPhoto
         ? originalBlobKey(post.clientId, currentPhoto.clientId)
         : null,
-    maxWidth: 2000,
+    fallbackLocalKey:
+      post && currentPhoto
+        ? thumbnailBlobKey(post.clientId, currentPhoto.clientId)
+        : null,
+    maxWidth: IMAGE_WIDTHS.full,
+    cacheOnFetch: true,
+    entity: "post",
+    entityId: post?.clientId ?? "",
+    variant: "full_1600",
   });
 
   useEffect(() => {

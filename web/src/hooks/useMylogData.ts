@@ -270,6 +270,16 @@ export function useMylogData(options: {
     await syncEngine.enqueuePostDelete(post);
   }, []);
 
+  const syncNow = useCallback(async () => {
+    await syncEngine.retryAllNow();
+    await loadLocal();
+  }, [loadLocal]);
+
+  const clearSyncedCacheOnLogout = useCallback(async () => {
+    await syncEngine.clearSyncedCacheOnly();
+    await loadLocal();
+  }, [loadLocal]);
+
   return {
     ready,
     profile,
@@ -280,5 +290,7 @@ export function useMylogData(options: {
     createPost,
     editPostCaption,
     deletePost,
+    syncNow,
+    clearSyncedCacheOnLogout,
   };
 }

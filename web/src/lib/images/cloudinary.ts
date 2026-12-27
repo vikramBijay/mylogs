@@ -1,5 +1,10 @@
 import type { PhotoAsset } from "@/types/mylog";
 
+export const IMAGE_WIDTHS = {
+  thumb: 480,
+  full: 1600,
+} as const;
+
 const UPLOAD_MARKER = "/image/upload/";
 
 function injectTransformation(originalUrl: string, transformation: string): string {

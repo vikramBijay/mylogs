@@ -3,17 +3,19 @@ import type {
   LocalPost,
   LocalProfile,
   MediaBlobRecord,
+  MediaIndexRecord,
   SyncQueueItem,
 } from "@/types/mylog";
 import type { LocalStorageAdapter } from "./types";
 
 const DB_NAME = "mylog_local_db";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const STORES = {
   profile: "profile",
   posts: "posts",
   mediaBlobs: "media_blobs",
+  mediaIndex: "media_index",
   syncQueue: "sync_queue",
   meta: "meta",
   timerState: "timer_state",
@@ -35,6 +37,7 @@ function openDatabase(): Promise<IDBDatabase> {
 
     request.onupgradeneeded = () => {
       const db = request.result;
+      // v1 stores (preserved untouched during v1 -> v2 upgrade)
       if (!db.objectStoreNames.contains(STORES.profile)) {
         db.createObjectStore(STORES.profile, { keyPath: "id" });
       }
@@ -54,6 +57,11 @@ function openDatabase(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORES.timerState)) {
         db.createObjectStore(STORES.timerState, { keyPath: "id" });
+      }
+      // v2 store: persistent cache manifest for idempotent downloads & repair sweeps
+      if (!db.objectStoreNames.contains(STORES.mediaIndex)) {
+        const indexStore = db.createObjectStore(STORES.mediaIndex, { keyPath: "key" });
+        indexStore.createIndex("status", "status", { unique: false });
       }
     };
 
@@ -155,6 +163,18 @@ export const indexedDbStorage: LocalStorageAdapter = {
     return result ?? null;
   },
 
+  async hasVerifiedMedia(key) {
+    const record = await this.getMediaBlob(key);
+    if (!record || !record.blob || record.blob.size <= 0) {
+      return { exists: false, bytes: 0, mimeType: "" };
+    }
+    return {
+      exists: true,
+      bytes: record.blob.size,
+      mimeType: record.mimeType || record.blob.type || "image/webp",
+    };
+  },
+
   async deleteMediaBlob(key) {
     const db = await openDatabase();
     const tx = db.transaction(STORES.mediaBlobs, "readwrite");
@@ -166,6 +186,48 @@ export const indexedDbStorage: LocalStorageAdapter = {
     const db = await openDatabase();
     const tx = db.transaction(STORES.mediaBlobs, "readwrite");
     const store = tx.objectStore(STORES.mediaBlobs);
+    const keys = await requestToPromise<IDBValidKey[]>(store.getAllKeys());
+    for (const key of keys) {
+      if (typeof key === "string" && key.startsWith(prefix)) {
+        store.delete(key);
+      }
+    }
+    await txDone(tx);
+  },
+
+  async getMediaIndex(key) {
+    const db = await openDatabase();
+    const tx = db.transaction(STORES.mediaIndex, "readonly");
+    const result = await requestToPromise<MediaIndexRecord | undefined>(
+      tx.objectStore(STORES.mediaIndex).get(key)
+    );
+    return result ?? null;
+  },
+
+  async listMediaIndex() {
+    const db = await openDatabase();
+    const tx = db.transaction(STORES.mediaIndex, "readonly");
+    return requestToPromise<MediaIndexRecord[]>(tx.objectStore(STORES.mediaIndex).getAll());
+  },
+
+  async putMediaIndex(record) {
+    const db = await openDatabase();
+    const tx = db.transaction(STORES.mediaIndex, "readwrite");
+    tx.objectStore(STORES.mediaIndex).put(record);
+    await txDone(tx);
+  },
+
+  async deleteMediaIndex(key) {
+    const db = await openDatabase();
+    const tx = db.transaction(STORES.mediaIndex, "readwrite");
+    tx.objectStore(STORES.mediaIndex).delete(key);
+    await txDone(tx);
+  },
+
+  async deleteMediaIndexByPrefix(prefix) {
+    const db = await openDatabase();
+    const tx = db.transaction(STORES.mediaIndex, "readwrite");
+    const store = tx.objectStore(STORES.mediaIndex);
     const keys = await requestToPromise<IDBValidKey[]>(store.getAllKeys());
     for (const key of keys) {
       if (typeof key === "string" && key.startsWith(prefix)) {

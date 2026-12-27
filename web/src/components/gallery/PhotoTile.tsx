@@ -1,7 +1,8 @@
 "use client";
 
 import { useResolvedImageUrl } from "@/hooks/useResolvedImageUrl";
-import { optimizedBlobKey, originalBlobKey } from "@/lib/sync/engine";
+import { IMAGE_WIDTHS } from "@/lib/images/cloudinary";
+import { originalBlobKey, thumbnailBlobKey } from "@/lib/sync/engine";
 import type { LocalPost } from "@/types/mylog";
 
 interface PhotoTileProps {
@@ -15,12 +16,16 @@ export function PhotoTile({ post, onSelect }: PhotoTileProps) {
   const src = useResolvedImageUrl({
     photo: coverPhoto,
     localOptimizedKey: coverPhoto
-      ? optimizedBlobKey(post.clientId, coverPhoto.clientId)
+      ? thumbnailBlobKey(post.clientId, coverPhoto.clientId)
       : null,
     localOriginalKey: coverPhoto
       ? originalBlobKey(post.clientId, coverPhoto.clientId)
       : null,
-    maxWidth: 480,
+    maxWidth: IMAGE_WIDTHS.thumb,
+    cacheOnFetch: true,
+    entity: "post",
+    entityId: post.clientId,
+    variant: "thumb_480",
   });
 
   const syncDotClass =

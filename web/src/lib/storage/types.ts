@@ -3,6 +3,7 @@ import type {
   LocalPost,
   LocalProfile,
   MediaBlobRecord,
+  MediaIndexRecord,
   SyncQueueItem,
 } from "@/types/mylog";
 
@@ -17,8 +18,15 @@ export interface LocalStorageAdapter {
 
   putMediaBlob(record: MediaBlobRecord): Promise<void>;
   getMediaBlob(key: string): Promise<MediaBlobRecord | null>;
+  hasVerifiedMedia(key: string): Promise<{ exists: boolean; bytes: number; mimeType: string }>;
   deleteMediaBlob(key: string): Promise<void>;
   deleteMediaBlobsByPrefix(prefix: string): Promise<void>;
+
+  getMediaIndex(key: string): Promise<MediaIndexRecord | null>;
+  listMediaIndex(): Promise<MediaIndexRecord[]>;
+  putMediaIndex(record: MediaIndexRecord): Promise<void>;
+  deleteMediaIndex(key: string): Promise<void>;
+  deleteMediaIndexByPrefix(prefix: string): Promise<void>;
 
   listQueueItems(): Promise<SyncQueueItem[]>;
   putQueueItem(item: SyncQueueItem): Promise<void>;

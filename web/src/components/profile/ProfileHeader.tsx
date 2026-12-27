@@ -3,9 +3,10 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { Camera, Cloud, CloudOff, Plus, User, X } from "lucide-react";
+import { Camera, Cloud, CloudOff, Loader2, LogOut, Pencil, Plus, RefreshCw, User, X } from "lucide-react";
 import { useResolvedImageUrl } from "@/hooks/useResolvedImageUrl";
-import { avatarOptimizedBlobKey } from "@/lib/sync/engine";
+import { IMAGE_WIDTHS } from "@/lib/images/cloudinary";
+import { avatarFullBlobKey, avatarOptimizedBlobKey } from "@/lib/sync/engine";
 import type { CloudAuthState } from "@/types/auth";
 import type { CloudSyncSnapshot, LocalProfile } from "@/types/mylog";
 
@@ -18,6 +19,7 @@ interface ProfileHeaderProps {
   onOpenComposer: () => void;
   onOpenSignIn: () => void;
   onSignOut: () => void;
+  onSyncNow: () => Promise<void>;
 }
 
 export function ProfileHeader({
@@ -29,20 +31,32 @@ export function ProfileHeader({
   onOpenComposer,
   onOpenSignIn,
   onSignOut,
+  onSyncNow,
 }: ProfileHeaderProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cloudMenuRef = useRef<HTMLDivElement | null>(null);
   const [editing, setEditing] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
+  const [cloudMenuOpen, setCloudMenuOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [bioDraft, setBioDraft] = useState(profile.bio);
   const [saving, setSaving] = useState(false);
 
-  // Use original uncropped resolution for full-screen DP viewer.
+  // Full-screen DP viewer fetches and caches w_1600 strictly on demand when opened.
   const avatarUrl = useResolvedImageUrl({
-    photo: profile.avatar,
-    localOptimizedKey: null,
+    photo: viewerOpen ? profile.avatar : null,
+    localOptimizedKey: profile.avatar
+      ? avatarFullBlobKey(profile.avatar.clientId)
+      : null,
     localOriginalKey: profile.avatarPendingBlobKey,
-    maxWidth: 2000,
+    fallbackLocalKey: profile.avatar
+      ? avatarOptimizedBlobKey(profile.avatar.clientId)
+      : null,
+    maxWidth: IMAGE_WIDTHS.full,
+    cacheOnFetch: viewerOpen,
+    entity: "avatar",
+    entityId: "owner",
+    variant: "full_1600",
   });
 
   const thumbAvatarUrl = useResolvedImageUrl({
@@ -51,12 +65,41 @@ export function ProfileHeader({
       ? avatarOptimizedBlobKey(profile.avatar.clientId)
       : null,
     localOriginalKey: profile.avatarPendingBlobKey,
-    maxWidth: 480,
+    maxWidth: IMAGE_WIDTHS.thumb,
+    cacheOnFetch: true,
+    entity: "avatar",
+    entityId: "owner",
+    variant: "thumb_480",
   });
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (!cloudMenuOpen) {
+      return;
+    }
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        cloudMenuRef.current &&
+        !cloudMenuRef.current.contains(event.target as Node)
+      ) {
+        setCloudMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setCloudMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [cloudMenuOpen]);
 
   useEffect(() => {
     if (!viewerOpen) {
@@ -101,13 +144,24 @@ export function ProfileHeader({
     await onUpdateAvatar(file);
   };
 
+  const unsyncedCount = syncSnapshot.pendingCount + syncSnapshot.failedCount;
+  const syncStatusLabel = !auth.authenticated
+    ? unsyncedCount > 0
+      ? `${unsyncedCount} unsynced (signed out)`
+      : "Signed out"
+    : syncSnapshot.state === "syncing"
+      ? "Syncing…"
+      : syncSnapshot.state === "offline"
+        ? "Offline"
+        : syncSnapshot.failedCount > 0
+          ? `${syncSnapshot.failedCount} retrying`
+          : syncSnapshot.pendingCount > 0
+            ? `${syncSnapshot.pendingCount} pending`
+            : "Synced";
+
   const cloudTitle = auth.authenticated
-    ? syncSnapshot.failedCount > 0
-      ? `${syncSnapshot.failedCount} retrying · tap to sign out`
-      : syncSnapshot.pendingCount > 0
-        ? `${syncSnapshot.pendingCount} pending · tap to sign out`
-        : "Synced · tap to sign out"
-    : "Cloud sync paused · tap to sign in";
+    ? `${syncStatusLabel} · tap for sync & sign out`
+    : `${syncStatusLabel} · tap to sign in`;
 
   return (
     <section
@@ -215,20 +269,26 @@ export function ProfileHeader({
             </div>
           </form>
         ) : (
-          <button
-            type="button"
-            onClick={openEditor}
-            aria-label="Edit description"
-            className="mx-auto block min-h-[2.25rem] w-full rounded-md px-3 py-1 font-serif text-[1.35rem] leading-relaxed tracking-[0.02em] text-[#f4f9fd] drop-shadow-[0_2px_14px_rgba(0,0,0,0.92)] transition-opacity active:opacity-70 hover:opacity-85 sm:text-[1.5rem]"
-          >
-            {profile.bio ? (
-              profile.bio
-            ) : (
-              <span className="italic text-[#c7d9e8]/80">
-                Tap to add a short description
-              </span>
-            )}
-          </button>
+          <div className="flex min-h-[2.25rem] items-center justify-center gap-1.5 px-2">
+            <p className="font-serif text-[1.35rem] leading-relaxed tracking-[0.02em] text-[#f4f9fd] drop-shadow-[0_2px_14px_rgba(0,0,0,0.92)] sm:text-[1.5rem]">
+              {profile.bio ? (
+                profile.bio
+              ) : (
+                <span className="italic text-[#c7d9e8]/80">
+                  Add a short description
+                </span>
+              )}
+            </p>
+            <button
+              type="button"
+              onClick={openEditor}
+              aria-label="Edit description"
+              title="Edit description"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--color-mist)]/75 transition-colors active:bg-white/10 hover:text-[var(--color-sea-cyan)]"
+            >
+              <Pencil className="h-3.5 w-3.5" strokeWidth={1.65} />
+            </button>
+          </div>
         )}
       </div>
 
@@ -244,26 +304,97 @@ export function ProfileHeader({
           Add photo
         </motion.button>
 
-        <button
-          type="button"
-          onClick={() => (auth.authenticated ? onSignOut() : onOpenSignIn())}
-          aria-label={cloudTitle}
-          title={cloudTitle}
-          className="relative flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.12] bg-[#041221]/68 text-[var(--color-mist)] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/50 hover:text-[var(--color-foam)]"
-        >
-          {auth.authenticated ? (
-            <Cloud
-              className={`h-4 w-4 ${
-                syncSnapshot.failedCount > 0
-                  ? "text-rose-300"
-                  : "text-[var(--color-sea-cyan)]"
-              }`}
-              strokeWidth={1.65}
-            />
-          ) : (
-            <CloudOff className="h-4 w-4 text-[var(--color-mist)]/80" strokeWidth={1.65} />
-          )}
-        </button>
+        <div ref={cloudMenuRef} className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              if (!auth.authenticated) {
+                onOpenSignIn();
+              } else {
+                setCloudMenuOpen((prev) => !prev);
+              }
+            }}
+            aria-label={cloudTitle}
+            aria-expanded={auth.authenticated ? cloudMenuOpen : undefined}
+            title={cloudTitle}
+            className="relative flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.12] bg-[#041221]/68 text-[var(--color-mist)] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/50 hover:text-[var(--color-foam)]"
+          >
+            {syncSnapshot.state === "syncing" ? (
+              <Loader2 className="h-4 w-4 animate-spin text-[var(--color-sea-cyan)]" strokeWidth={1.7} />
+            ) : auth.authenticated ? (
+              <Cloud
+                className={`h-4 w-4 ${
+                  syncSnapshot.failedCount > 0
+                    ? "text-rose-300"
+                    : "text-[var(--color-sea-cyan)]"
+                }`}
+                strokeWidth={1.65}
+              />
+            ) : (
+              <CloudOff className="h-4 w-4 text-[var(--color-mist)]/80" strokeWidth={1.65} />
+            )}
+            {unsyncedCount > 0 && (
+              <span
+                aria-hidden="true"
+                className={`absolute right-2 top-2 h-1.5 w-1.5 rounded-full ${
+                  syncSnapshot.failedCount > 0
+                    ? "bg-rose-400"
+                    : "bg-[var(--color-sea-cyan)]"
+                }`}
+              />
+            )}
+          </button>
+
+          <AnimatePresence>
+            {auth.authenticated && cloudMenuOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 4, scale: 0.97 }}
+                transition={{ duration: 0.16 }}
+                role="menu"
+                className="absolute right-0 top-13 z-40 w-56 rounded-xl border border-white/[0.14] bg-[#04101d]/95 p-2 text-left shadow-[0_18px_48px_rgba(0,0,0,0.68)] backdrop-blur-xl"
+              >
+                <div className="border-b border-white/[0.08] px-3 py-2">
+                  <p className="text-[0.75rem] font-medium text-[var(--color-foam)]">
+                    {syncStatusLabel}
+                  </p>
+                  {unsyncedCount > 0 && (
+                    <p className="mt-0.5 text-[0.7rem] leading-snug text-[var(--color-mist)]/80">
+                      Unsynced items stay saved locally if you sign out.
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setCloudMenuOpen(false);
+                    void onSyncNow();
+                  }}
+                  className="mt-1 flex min-h-[2.5rem] w-full items-center gap-2.5 rounded-lg px-3 text-[0.8125rem] text-[var(--color-foam)] transition-colors hover:bg-white/[0.07]"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 text-[var(--color-sea-cyan)]" strokeWidth={1.7} />
+                  Sync now
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setCloudMenuOpen(false);
+                    onSignOut();
+                  }}
+                  className="flex min-h-[2.5rem] w-full items-center gap-2.5 rounded-lg px-3 text-[0.8125rem] text-[var(--color-mist)] transition-colors hover:bg-white/[0.07] hover:text-rose-300"
+                >
+                  <LogOut className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  Sign out
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
       </div>
 
       {/* Portal full-screen DP viewer: uncropped original image, never trapped by transformed ancestors */}

@@ -35,10 +35,10 @@ export default function DeepWorkPage() {
         return {
           index: i,
           isMajor,
-          x1: 160 + Math.cos(angleRad) * rInner,
-          y1: 160 + Math.sin(angleRad) * rInner,
-          x2: 160 + Math.cos(angleRad) * rOuter,
-          y2: 160 + Math.sin(angleRad) * rOuter,
+          x1: (160 + Math.cos(angleRad) * rInner).toFixed(2),
+          y1: (160 + Math.sin(angleRad) * rInner).toFixed(2),
+          x2: (160 + Math.cos(angleRad) * rOuter).toFixed(2),
+          y2: (160 + Math.sin(angleRad) * rOuter).toFixed(2),
         };
       }),
     []
