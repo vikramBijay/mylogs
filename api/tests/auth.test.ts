@@ -533,3 +533,48 @@ test("authenticated CRUD: signed upload, idempotent post upsert, caption edit, t
   ).json()) as { data: { posts: unknown[] } };
   assert.equal(afterLateList.data.posts.length, 0);
 });
+
+test("native Capacitor client can authenticate and logout using Bearer session token (web omits token)", async () => {
+  const webLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: TEST_ORIGIN,
+      "X-Forwarded-For": "203.0.113.71",
+    },
+    body: JSON.stringify({ email: TEST_OWNER_EMAIL, password: TEST_OWNER_PASSWORD }),
+  });
+  const webBody = (await webLogin.json()) as { data: { sessionToken?: string } };
+  assert.equal("sessionToken" in webBody.data, false);
+
+  const capLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: TEST_ORIGIN,
+      "X-Mylog-Client": "capacitor",
+      "X-Forwarded-For": "203.0.113.72",
+    },
+    body: JSON.stringify({ email: TEST_OWNER_EMAIL, password: TEST_OWNER_PASSWORD }),
+  });
+  assert.equal(capLogin.status, 200);
+  const capBody = (await capLogin.json()) as { data: { sessionToken?: string } };
+  assert.ok(capBody.data.sessionToken && capBody.data.sessionToken.length > 20);
+
+  const bearer = `Bearer ${capBody.data.sessionToken}`;
+  const profileRes = await fetch(`${baseUrl}/api/profile`, {
+    headers: { Authorization: bearer },
+  });
+  assert.equal(profileRes.status, 200);
+
+  const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, {
+    method: "POST",
+    headers: { Origin: TEST_ORIGIN, Authorization: bearer },
+  });
+  assert.equal(logoutRes.status, 200);
+
+  const afterLogout = await fetch(`${baseUrl}/api/profile`, {
+    headers: { Authorization: bearer },
+  });
+  assert.equal(afterLogout.status, 401);
+});

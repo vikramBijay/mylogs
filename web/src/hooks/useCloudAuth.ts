@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { getApiUrl } from "@/lib/config/apiBase";
+import {
+  clearNativeSessionToken,
+  getNativeAuthHeaders,
+  saveNativeSessionToken,
+} from "@/lib/config/nativeSession";
 import type { ApiEnvelope, CloudAuthState } from "@/types/auth";
 
 interface SessionPayload {
@@ -9,6 +14,7 @@ interface SessionPayload {
   configured?: boolean;
   email?: string;
   expiresAt?: string;
+  sessionToken?: string;
 }
 
 const INITIAL_STATE: CloudAuthState = {
@@ -64,10 +70,12 @@ export function useCloudAuth() {
         method: "GET",
         credentials: "include",
         cache: "no-store",
+        headers: getNativeAuthHeaders(),
       });
 
       const payload = (await response.json()) as ApiEnvelope<SessionPayload>;
       if (!response.ok || !payload.ok) {
+        clearNativeSessionToken();
         writeUnlockFlag(false);
         setHasOfflineUnlock(false);
         setState({
@@ -82,6 +90,9 @@ export function useCloudAuth() {
         return;
       }
 
+      if (!payload.data.authenticated) {
+        clearNativeSessionToken();
+      }
       writeUnlockFlag(payload.data.authenticated);
       setHasOfflineUnlock(payload.data.authenticated);
       setState({
@@ -120,6 +131,7 @@ export function useCloudAuth() {
         credentials: "include",
         headers: {
           "Content-Type": "application/json",
+          ...getNativeAuthHeaders(),
         },
         body: JSON.stringify({ email, password }),
       });
@@ -133,6 +145,7 @@ export function useCloudAuth() {
         return { ok: false as const, message };
       }
 
+      saveNativeSessionToken(payload.data.sessionToken);
       writeUnlockFlag(true);
       setHasOfflineUnlock(true);
       setState({
@@ -157,10 +170,12 @@ export function useCloudAuth() {
       await fetch(getApiUrl("/api/auth/logout"), {
         method: "POST",
         credentials: "include",
+        headers: getNativeAuthHeaders(),
       });
     } catch {
       // Clear client state even if offline; server session expires or is revoked next reconnect.
     }
+    clearNativeSessionToken();
     writeUnlockFlag(false);
     setHasOfflineUnlock(false);
     setState((prev) => ({

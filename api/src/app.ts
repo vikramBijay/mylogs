@@ -88,7 +88,7 @@ export function createApp(config: AppConfig, deps: AppDependencies = {}): Expres
       },
       credentials: true,
       methods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-      allowedHeaders: ["Content-Type"],
+      allowedHeaders: ["Content-Type", "Authorization", "X-Mylog-Client"],
     })
   );
 

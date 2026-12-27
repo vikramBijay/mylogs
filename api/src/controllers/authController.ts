@@ -4,6 +4,7 @@ import type { AuthService } from "../services/authService.js";
 import type { LoginRateLimiter } from "../services/loginRateLimiter.js";
 import { loginSchema } from "../validators/authValidator.js";
 import { ApiError } from "../utils/apiError.js";
+import { extractSessionToken } from "../utils/authToken.js";
 import { sendSuccess } from "../utils/response.js";
 
 function getClientIp(req: Request): string {
@@ -59,15 +60,18 @@ export function createAuthController(
         authService.buildSessionCookieOptions()
       );
 
+      const isNativeClient = req.get("x-mylog-client") === "capacitor";
+
       sendSuccess(res, {
         authenticated: true,
         email: session.ownerEmail,
         expiresAt: session.expiresAt.toISOString(),
+        ...(isNativeClient ? { sessionToken: rawToken } : {}),
       });
     },
 
     async logout(req: Request, res: Response): Promise<void> {
-      const rawToken = req.cookies?.[config.sessionCookieName] as string | undefined;
+      const { rawToken } = extractSessionToken(req, config.sessionCookieName);
       if (rawToken) {
         await authService.revokeSession(rawToken);
       }
@@ -84,10 +88,10 @@ export function createAuthController(
         return;
       }
 
-      const rawToken = req.cookies?.[config.sessionCookieName] as string | undefined;
+      const { rawToken, fromCookie } = extractSessionToken(req, config.sessionCookieName);
       const resolved = await authService.resolveSession(rawToken);
       if (!resolved) {
-        if (rawToken) {
+        if (fromCookie && rawToken) {
           res.clearCookie(config.sessionCookieName, authService.buildClearCookieOptions());
         }
         sendSuccess(res, {
@@ -97,7 +101,7 @@ export function createAuthController(
         return;
       }
 
-      if (resolved.shouldRefreshCookie && rawToken) {
+      if (fromCookie && resolved.shouldRefreshCookie && rawToken) {
         res.cookie(
           config.sessionCookieName,
           rawToken,

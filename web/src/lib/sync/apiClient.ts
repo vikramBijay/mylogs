@@ -1,4 +1,5 @@
 import { getApiUrl } from "@/lib/config/apiBase";
+import { getNativeAuthHeaders } from "@/lib/config/nativeSession";
 import type { ApiEnvelope } from "@/types/auth";
 import type { PhotoAsset } from "@/types/mylog";
 
@@ -21,6 +22,7 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
     ...init,
     headers: {
       ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...getNativeAuthHeaders(),
       ...(init.headers ?? {}),
     },
   });

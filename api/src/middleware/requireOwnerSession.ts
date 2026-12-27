@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import type { AppConfig } from "../config/env.js";
 import type { AuthService, SessionRecord } from "../services/authService.js";
+import { extractSessionToken } from "../utils/authToken.js";
 import { ApiError } from "../utils/apiError.js";
 
 export interface AuthenticatedRequest extends Request {
@@ -24,10 +25,10 @@ export function createRequireOwnerSession(config: AppConfig, authService: AuthSe
       return;
     }
 
-    const rawToken = req.cookies?.[config.sessionCookieName] as string | undefined;
+    const { rawToken, fromCookie } = extractSessionToken(req, config.sessionCookieName);
     const resolved = await authService.resolveSession(rawToken);
     if (!resolved) {
-      if (rawToken) {
+      if (fromCookie && rawToken) {
         res.clearCookie(config.sessionCookieName, authService.buildClearCookieOptions());
       }
       next(
@@ -40,7 +41,7 @@ export function createRequireOwnerSession(config: AppConfig, authService: AuthSe
       return;
     }
 
-    if (resolved.shouldRefreshCookie && rawToken) {
+    if (fromCookie && resolved.shouldRefreshCookie && rawToken) {
       res.cookie(
         config.sessionCookieName,
         rawToken,
