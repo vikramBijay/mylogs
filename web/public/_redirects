@@ -1,0 +1,3 @@
+# Same-origin proxy on Netlify so HTTP-only session cookies stay first-party
+# (prevents Edge/Chrome/Safari third-party cookie blocking against Render).
+/api/*  https://mylogs-r1kd.onrender.com/api/:splat  200
