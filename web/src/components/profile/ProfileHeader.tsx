@@ -1,8 +1,8 @@
 "use client";
 
-import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { motion } from "framer-motion";
-import { Camera, Plus, User } from "lucide-react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Camera, Plus, User, X } from "lucide-react";
 import { useResolvedImageUrl } from "@/hooks/useResolvedImageUrl";
 import { avatarOptimizedBlobKey } from "@/lib/sync/engine";
 import type { LocalProfile } from "@/types/mylog";
@@ -22,6 +22,7 @@ export function ProfileHeader({
 }: ProfileHeaderProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [editing, setEditing] = useState(false);
+  const [viewerOpen, setViewerOpen] = useState(false);
   const [bioDraft, setBioDraft] = useState(profile.bio);
   const [saving, setSaving] = useState(false);
 
@@ -31,8 +32,26 @@ export function ProfileHeader({
       ? avatarOptimizedBlobKey(profile.avatar.clientId)
       : null,
     localOriginalKey: profile.avatarPendingBlobKey,
-    maxWidth: 480,
+    maxWidth: 1080,
   });
+
+  useEffect(() => {
+    if (!viewerOpen) {
+      return;
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setViewerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [viewerOpen]);
 
   const openEditor = () => {
     setBioDraft(profile.bio);
@@ -62,14 +81,15 @@ export function ProfileHeader({
   return (
     <section className="flex flex-col items-center px-6 pb-10 pt-8 text-center sm:pb-14 sm:pt-14">
       <h1 className="sr-only">Memories</h1>
-      {/* Centered circular DP with diffused ambient cyan light halo */}
+
+      {/* Centered circular DP — circle opens full-screen DP viewer; camera badge uploads/replaces */}
       <div className="relative flex items-center justify-center">
         <div
           aria-hidden="true"
           className="avatar-halo pointer-events-none absolute -inset-7 rounded-full"
           style={{
             background:
-              "radial-gradient(circle, rgba(126, 217, 240, 0.26) 0%, rgba(42, 128, 178, 0.12) 48%, transparent 72%)",
+              "radial-gradient(circle, rgba(126, 217, 240, 0.2) 0%, rgba(30, 96, 138, 0.09) 48%, transparent 72%)",
           }}
         />
         <div
@@ -80,33 +100,32 @@ export function ProfileHeader({
         <motion.button
           type="button"
           whileTap={{ scale: 0.96 }}
-          onClick={() => fileInputRef.current?.click()}
-          aria-label="Change profile picture"
-          className="group relative flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border border-[var(--color-sea-cyan)]/35 bg-[#051120]/90 shadow-[0_20px_54px_rgba(0,0,0,0.58)] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/65 sm:h-36 sm:w-36"
+          onClick={() => setViewerOpen(true)}
+          aria-label="View profile picture"
+          className="group relative flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border border-[var(--color-sea-cyan)]/35 bg-[#040d18]/92 shadow-[0_20px_54px_rgba(0,0,0,0.68)] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/65 sm:h-36 sm:w-36"
         >
           {avatarUrl ? (
             <img
               src={avatarUrl}
-              alt={profile.name || "Profile picture"}
+              alt="Profile picture"
               className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
             />
           ) : (
             <User className="h-10 w-10 text-[var(--color-sea-cyan)]/75" strokeWidth={1.15} />
           )}
-          <span className="absolute inset-0 flex items-center justify-center bg-[#030912]/48 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-            <Camera className="h-5 w-5 text-[var(--color-foam)]" strokeWidth={1.5} />
-          </span>
         </motion.button>
 
-        {/* Always-visible discreet mobile camera touch badge (no hover-only interaction) */}
-        <button
+        {/* Camera icon exclusively handles uploading/changing the profile image */}
+        <motion.button
           type="button"
+          whileTap={{ scale: 0.92 }}
           onClick={() => fileInputRef.current?.click()}
-          aria-label="Upload profile photo"
-          className="absolute bottom-0.5 right-0.5 flex h-8 w-8 items-center justify-center rounded-full border border-[var(--color-line-strong)] bg-[#061322]/90 text-[var(--color-foam)] shadow-[0_6px_18px_rgba(0,0,0,0.55)] backdrop-blur-md transition-colors active:scale-95 hover:border-[var(--color-sea-cyan)]/65 hover:text-[var(--color-sea-cyan)] sm:h-9 sm:w-9"
+          aria-label="Add or change profile photo"
+          title="Change profile photo"
+          className="absolute bottom-0 right-0 flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-line-strong)] bg-[#05101d]/95 text-[var(--color-foam)] shadow-[0_8px_22px_rgba(0,0,0,0.65)] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/70 hover:text-[var(--color-sea-cyan)] sm:h-10 sm:w-10"
         >
-          <Camera className="h-3.5 w-3.5" strokeWidth={1.65} />
-        </button>
+          <Camera className="h-4 w-4" strokeWidth={1.65} />
+        </motion.button>
 
         <input
           ref={fileInputRef}
@@ -117,10 +136,13 @@ export function ProfileHeader({
         />
       </div>
 
-      {/* Description directly beneath circular DP (no name) */}
+      {/* High-contrast description directly beneath circular DP (no name) */}
       <div className="mt-6 w-full max-w-md">
         {editing ? (
-          <form onSubmit={handleSave} className="space-y-3">
+          <form
+            onSubmit={handleSave}
+            className="space-y-3 rounded-xl border border-white/[0.12] bg-[#020812]/78 px-4 py-4 shadow-[0_18px_48px_rgba(0,0,0,0.55)] backdrop-blur-md"
+          >
             <textarea
               rows={2}
               maxLength={280}
@@ -134,20 +156,20 @@ export function ProfileHeader({
               aria-label="Profile description"
               placeholder="Write a short description…"
               autoFocus
-              className="w-full resize-none border-b border-[var(--color-sea-cyan)]/55 bg-transparent px-2 py-1.5 text-center font-serif text-[1.3rem] leading-relaxed text-[var(--color-foam)] placeholder:text-[var(--color-slate-dim)] focus:border-[var(--color-sea-cyan)] focus:outline-none"
+              className="w-full resize-none border-b border-[var(--color-sea-cyan)]/55 bg-transparent px-2 py-1.5 text-center font-serif text-[1.3rem] leading-relaxed text-[#f4f9fd] placeholder:text-[var(--color-mist)]/60 focus:border-[var(--color-sea-cyan)] focus:outline-none"
             />
             <div className="flex items-center justify-center gap-6 pt-1 text-[0.875rem]">
               <button
                 type="submit"
                 disabled={saving}
-                className="min-h-[2.75rem] px-3 font-medium text-[var(--color-sea-cyan)] transition-opacity active:opacity-70 disabled:opacity-50"
+                className="min-h-[2.75rem] rounded-full border border-[var(--color-sea-cyan)]/45 bg-[var(--color-sea-cyan-soft)] px-5 font-medium text-[#f4f9fd] transition-colors active:opacity-75 disabled:opacity-50"
               >
                 {saving ? "Saving…" : "Save"}
               </button>
               <button
                 type="button"
                 onClick={() => setEditing(false)}
-                className="min-h-[2.75rem] px-3 text-[var(--color-mist)] transition-colors hover:text-[var(--color-foam)]"
+                className="min-h-[2.75rem] px-3 text-[var(--color-mist)] transition-colors hover:text-[#f4f9fd]"
               >
                 Cancel
               </button>
@@ -158,12 +180,12 @@ export function ProfileHeader({
             type="button"
             onClick={openEditor}
             aria-label="Edit description"
-            className="mx-auto block min-h-[2.5rem] w-full rounded-md px-2 py-1 font-serif text-[1.45rem] leading-relaxed tracking-[0.02em] text-[var(--color-foam)] drop-shadow-[0_2px_10px_rgba(0,0,0,0.55)] transition-opacity active:opacity-70 hover:opacity-85 sm:text-[1.6rem]"
+            className="mx-auto block min-h-[2.5rem] w-full rounded-md px-3 py-1 font-serif text-[1.5rem] leading-relaxed tracking-[0.02em] text-[#f4f9fd] drop-shadow-[0_2px_14px_rgba(0,0,0,0.92)] transition-opacity active:opacity-70 hover:opacity-85 sm:text-[1.65rem]"
           >
             {profile.bio ? (
               profile.bio
             ) : (
-              <span className="italic text-[var(--color-mist)]/65">
+              <span className="italic text-[#c7d9e8]/80">
                 Tap to add a short description
               </span>
             )}
@@ -176,11 +198,80 @@ export function ProfileHeader({
         type="button"
         whileTap={{ scale: 0.96 }}
         onClick={onOpenComposer}
-        className="mt-7 inline-flex min-h-[2.875rem] items-center justify-center gap-2 rounded-full border border-[var(--color-sea-cyan)]/35 bg-[#092036]/55 px-7 text-[0.875rem] font-medium tracking-[0.02em] text-[var(--color-foam)] shadow-[0_12px_36px_rgba(0,0,0,0.42)] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/70 hover:bg-[#0d2d4a]/65"
+        className="mt-7 inline-flex min-h-[2.875rem] items-center justify-center gap-2 rounded-full border border-[var(--color-sea-cyan)]/38 bg-[#041221]/72 px-7 text-[0.875rem] font-medium tracking-[0.02em] text-[#f4f9fd] shadow-[0_14px_40px_rgba(0,0,0,0.55)] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/75 hover:bg-[#082038]/80"
       >
         <Plus className="h-4 w-4 text-[var(--color-sea-cyan)]" strokeWidth={1.85} />
         Add photo
       </motion.button>
+
+      {/* Full-screen Profile Picture Viewer (opened by tapping the circle) */}
+      <AnimatePresence>
+        {viewerOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.24 }}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Profile picture preview"
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#01050b]/94 px-6 backdrop-blur-xl"
+            style={{
+              paddingTop: "env(safe-area-inset-top)",
+              paddingBottom: "env(safe-area-inset-bottom)",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setViewerOpen(false)}
+              aria-label="Close profile viewer"
+              className="fixed right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.12] bg-[#040e1a]/80 text-[#f4f9fd] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/60 hover:text-[var(--color-sea-cyan)]"
+              style={{ top: "max(1rem, env(safe-area-inset-top))" }}
+            >
+              <X className="h-5 w-5" strokeWidth={1.6} />
+            </button>
+
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+              className="relative flex h-[min(78vw,22rem)] w-[min(78vw,22rem)] items-center justify-center overflow-hidden rounded-full border border-[var(--color-sea-cyan)]/35 bg-[#051120] shadow-[0_30px_90px_rgba(0,0,0,0.8)]"
+            >
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt="Profile picture full view"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <User
+                  className="h-24 w-24 text-[var(--color-sea-cyan)]/65"
+                  strokeWidth={1.1}
+                />
+              )}
+            </motion.div>
+
+            {!avatarUrl && (
+              <p className="mt-6 text-[0.875rem] text-[var(--color-mist)]">
+                No profile photo yet.
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setViewerOpen(false);
+                fileInputRef.current?.click();
+              }}
+              className="mt-7 inline-flex min-h-[2.875rem] items-center gap-2 rounded-full border border-[var(--color-sea-cyan)]/40 bg-[#071a2d]/75 px-6 text-[0.875rem] font-medium text-[#f4f9fd] transition-colors hover:border-[var(--color-sea-cyan)]/80"
+            >
+              <Camera className="h-4 w-4 text-[var(--color-sea-cyan)]" strokeWidth={1.6} />
+              {avatarUrl ? "Change photo" : "Add photo"}
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </section>
   );
 }

@@ -9,30 +9,31 @@ float waveLayer(float x, float t, float freq, float speed, float phase) {
   return sin(x * freq + t * speed + phase);
 }
 
-// Primary rolling ocean surface height in normalized [0..1] screen Y coordinates
+// Primary rolling pre-storm ocean surface height in normalized [0..1] screen Y coordinates
 float sampleWaveSurface(float x, float t, float aspect) {
   float wx = x * aspect;
   float h = 0.0;
-  // Gerstner-like harmonic swell (sharper crests via slight squared bias)
-  float s1 = 0.5 + 0.5 * waveLayer(wx, t, 2.35, 0.72, 0.4);
-  float s2 = 0.5 + 0.5 * waveLayer(wx, t, 4.10, -0.95, 1.9);
-  float s3 = waveLayer(wx, t, 7.60, 1.35, 3.1);
-  float s4 = waveLayer(wx, t, 12.5, -1.85, 0.8);
-  h += (s1 * s1 - 0.35) * 0.036;
-  h += (s2 * s2 - 0.35) * 0.021;
-  h += s3 * 0.0085;
-  h += s4 * 0.0035;
-  return 0.78 + h;
+  // Sharper peaked trochoidal storm swells + faster counter-chop harmonics
+  float s1 = 0.5 + 0.5 * waveLayer(wx, t, 2.25, 1.05, 0.4);
+  float s2 = 0.5 + 0.5 * waveLayer(wx, t, 4.35, -1.42, 1.9);
+  float s3 = 0.5 + 0.5 * waveLayer(wx, t, 8.20, 2.15, 3.1);
+  float s4 = waveLayer(wx, t, 14.8, -2.95, 0.8);
+  h += (s1 * s1 * s1 - 0.28) * 0.056;
+  h += (s2 * s2 - 0.35) * 0.032;
+  h += (s3 * s3 - 0.35) * 0.015;
+  h += s4 * 0.0055;
+  return 0.76 + h;
 }
 
-// Secondary distant wave ribbon behind the primary crest for real parallax depth
+// Secondary brooding distant storm swell behind the primary crest
 float sampleBackWave(float x, float t, float aspect) {
   float wx = x * aspect;
   float h = 0.0;
-  h += waveLayer(wx, t, 1.95, -0.45, 2.2) * 0.022;
-  h += waveLayer(wx, t, 3.85, 0.62, 0.7) * 0.013;
-  h += waveLayer(wx, t, 6.90, -0.90, 4.1) * 0.006;
-  return 0.805 + h;
+  float b1 = 0.5 + 0.5 * waveLayer(wx, t, 1.85, -0.78, 2.2);
+  h += (b1 * b1 - 0.35) * 0.044;
+  h += waveLayer(wx, t, 3.95, 1.12, 0.7) * 0.019;
+  h += waveLayer(wx, t, 7.60, -1.65, 4.1) * 0.009;
+  return 0.795 + h;
 }
 
 // Slope approximation (central difference) for specular crest lighting
@@ -103,96 +104,88 @@ void main() {
   float backY = sampleBackWave(xShift + 0.06, t, aspect) - parallax.y * 0.35;
   float slope = sampleWaveSlope(xShift, t, aspect);
 
-  // Color palette tuned closely to THE LAST OCEAN
-  vec3 skyAbyss = vec3(0.025, 0.085, 0.145);
-  vec3 skyGlow = vec3(0.16, 0.48, 0.68);
-  vec3 skyBright = vec3(0.56, 0.86, 0.96);
+  // Darker brooding pre-storm palette so foreground UI & photos stay crisp and effortless to read
+  vec3 skyAbyss = vec3(0.008, 0.024, 0.044);
+  vec3 skyGlow = vec3(0.045, 0.145, 0.225);
+  vec3 skyBright = vec3(0.24, 0.48, 0.60);
 
-  vec3 deepAbyss = vec3(0.008, 0.042, 0.082);
-  vec3 deepTeal = vec3(0.018, 0.135, 0.225);
-  vec3 midTeal = vec3(0.035, 0.255, 0.385);
-  vec3 rayCyan = vec3(0.32, 0.78, 0.94);
+  vec3 deepAbyss = vec3(0.003, 0.016, 0.034);
+  vec3 deepTeal = vec3(0.007, 0.056, 0.104);
+  vec3 midTeal = vec3(0.016, 0.118, 0.188);
+  vec3 rayCyan = vec3(0.14, 0.44, 0.58);
 
-  // Volumetric sunbeam cone originating overhead (slightly right of center, fanning smoothly)
+  // Volumetric storm-filtered light shafts originating overhead
   vec2 rayOrigin = vec2(0.50 + parallax.x * 0.35, 1.18);
   vec2 rVec = uv - rayOrigin;
   rVec.x *= aspect;
   float rayAngle = atan(rVec.y, rVec.x);
   float rayDist = length(rVec);
 
-  float mainCone = 1.0 - smoothstep(0.0, 0.92, abs(rayAngle + 1.57));
-  float rayBandA = fbm(vec2(rayAngle * 11.0 + t * 0.055, rayDist * 1.1 - t * 0.045));
-  float rayBandB = fbm(vec2(rayAngle * 22.0 - t * 0.04, rayDist * 1.65 + t * 0.03));
-  float sharpRays = pow(clamp(rayBandA * 0.65 + rayBandB * 0.55, 0.0001, 1.0), 1.9);
+  float mainCone = 1.0 - smoothstep(0.0, 0.88, abs(rayAngle + 1.57));
+  float rayBandA = fbm(vec2(rayAngle * 11.0 + t * 0.085, rayDist * 1.1 - t * 0.06));
+  float rayBandB = fbm(vec2(rayAngle * 22.0 - t * 0.065, rayDist * 1.65 + t * 0.045));
+  float sharpRays = pow(clamp(rayBandA * 0.65 + rayBandB * 0.55, 0.0001, 1.0), 2.35);
 
-  // Secondary sky vapor / drifting surface mist above waterline
-  vec2 mistP = vec2(uv.x * aspect * 1.65 + t * 0.025 + parallax.x, (uv.y - 0.5) * 2.8);
-  float mist = fbm(mistP + vec2(fbm(mistP * 0.9 - t * 0.02), 0.0) * 0.85);
-  float mistBand = exp(-pow(max(abs(uv.y - backY) * 6.5, 0.0001), 1.4));
+  // Faster brooding storm clouds & sea spray vapor above waterline
+  vec2 mistP = vec2(uv.x * aspect * 1.9 + t * 0.075 + parallax.x, (uv.y - 0.5) * 3.0);
+  float mist = fbm(mistP + vec2(fbm(mistP * 0.9 - t * 0.05), 0.0) * 1.05);
+  float mistBand = exp(-pow(max(abs(uv.y - backY) * 5.8, 0.0001), 1.35));
 
-  // ---------- ABOVE WATER (SKY / MIST / UNDERSURFACE VAPOR) ----------
-  vec3 skyCol = mix(skyAbyss, skyGlow, smoothstep(0.76, 1.0, uv.y) * 0.65 + 0.25 * mist);
-  float centerShaft = exp(-(((uv.x - 0.50 - parallax.x * 0.4) * 2.35) * ((uv.x - 0.50 - parallax.x * 0.4) * 2.35)));
-  skyCol += mix(skyGlow, skyBright, 0.48) * centerShaft * 0.42;
-  // Crisp sunlight shafts falling through the sky mist
-  skyCol += mix(rayCyan, skyBright, 0.45) * mainCone * sharpRays * (1.0 - smoothstep(0.25, 1.25, rayDist)) * 0.72;
-  // Wispy low vapor drifting above the waves
-  skyCol += mix(vec3(0.08, 0.28, 0.42), skyBright, 0.28) * mist * mistBand * 0.48;
+  // ---------- ABOVE WATER (BREWING STORM SKY / SPRAY) ----------
+  vec3 skyCol = mix(skyAbyss, skyGlow, smoothstep(0.72, 1.0, uv.y) * 0.55 + 0.32 * mist);
+  float centerShaft = exp(-(((uv.x - 0.50 - parallax.x * 0.4) * 2.4) * ((uv.x - 0.50 - parallax.x * 0.4) * 2.4)));
+  skyCol += mix(skyGlow, skyBright, 0.35) * centerShaft * 0.24;
+  skyCol += mix(rayCyan, skyBright, 0.35) * mainCone * sharpRays * (1.0 - smoothstep(0.25, 1.25, rayDist)) * 0.42;
+  skyCol += mix(vec3(0.03, 0.11, 0.18), skyBright, 0.22) * mist * mistBand * 0.44;
 
-  // Sparkles along very top canopy edge
-  float topCanopy = smoothstep(0.84, 1.0, uv.y);
-  float canopyNoise = fbm(vec2(uv.x * aspect * 9.0 + t * 0.08, (1.0 - uv.y) * 18.0));
-  skyCol += skyBright * topCanopy * pow(clamp(canopyNoise, 0.0001, 1.0), 2.8) * centerShaft * 0.75;
-
-  // Back wave layer silhouette & glassy rim
-  float backEdgeMask = 1.0 - smoothstep(0.0, 0.012, abs(uv.y - backY));
+  // Back storm wave silhouette & muted cold rim
+  float backEdgeMask = 1.0 - smoothstep(0.0, 0.011, abs(uv.y - backY));
   float inBackWave = 1.0 - smoothstep(-0.003, 0.003, uv.y - backY);
-  vec3 backWaveCol = mix(deepTeal * 1.15, skyGlow * 0.95, 0.35 + 0.35 * centerShaft);
-  skyCol = mix(skyCol, backWaveCol, inBackWave * 0.72);
-  skyCol += vec3(0.45, 0.80, 0.94) * backEdgeMask * (0.28 + 0.35 * centerShaft);
+  vec3 backWaveCol = mix(deepTeal * 1.1, skyGlow * 0.8, 0.3 + 0.28 * centerShaft);
+  skyCol = mix(skyCol, backWaveCol, inBackWave * 0.84);
+  skyCol += vec3(0.24, 0.49, 0.62) * backEdgeMask * (0.24 + 0.26 * centerShaft);
 
-  // ---------- BELOW WATER (DEEP OCEAN + REFRACTED GOD-RAYS) ----------
+  // ---------- BELOW WATER (DARK ABYSS + RESTRAINED GOD-RAYS) ----------
   float subDepth = clamp((frontY - uv.y) / max(frontY, 0.001), 0.0, 1.0);
-  vec3 waterCol = mix(midTeal, deepTeal, smoothstep(0.0, 0.42, subDepth));
-  waterCol = mix(waterCol, deepAbyss, smoothstep(0.28, 1.0, subDepth));
+  vec3 waterCol = mix(midTeal, deepTeal, smoothstep(0.0, 0.36, subDepth));
+  waterCol = mix(waterCol, deepAbyss, smoothstep(0.24, 0.96, subDepth));
 
-  // Gentle sub-surface caustic swell shimmer just underneath the wave
-  float subCaustic = fbm(vec2(xShift * aspect * 4.5 + t * 0.14, subDepth * 5.2 - t * 0.10));
-  float nearSurfaceGlow = exp(-subDepth * 4.8);
-  waterCol += mix(midTeal, rayCyan, 0.45) * nearSurfaceGlow * (0.24 + 0.42 * subCaustic) * (0.35 + 0.65 * centerShaft);
+  // Sub-surface turbulent caustic shimmer under the stormy lip
+  float subCaustic = fbm(vec2(xShift * aspect * 5.2 + t * 0.24, subDepth * 5.8 - t * 0.18));
+  float nearSurfaceGlow = exp(-subDepth * 5.4);
+  waterCol += mix(midTeal, rayCyan, 0.38) * nearSurfaceGlow * (0.16 + 0.28 * subCaustic) * (0.35 + 0.65 * centerShaft);
 
-  // Crisp refracted diagonal volumetric god-rays pouring down beneath the wave surface
-  float underwaterRayMask = 1.0 - smoothstep(0.0, 1.15, subDepth);
-  float rayRefractShift = slope * 0.55;
-  float uRayBand = fbm(vec2((rayAngle + rayRefractShift * 0.15) * 14.0 + t * 0.04, rayDist * 0.95 - t * 0.06));
-  float uRayFine = fbm(vec2((rayAngle - rayRefractShift * 0.08) * 28.0 - t * 0.03, rayDist * 1.45));
-  float uRays = pow(clamp(uRayBand * 0.62 + uRayFine * 0.58, 0.0001, 1.0), 2.15);
-  waterCol += mix(rayCyan, skyBright, 0.25) * mainCone * uRays * underwaterRayMask * 0.88;
+  // Subtle storm-filtered diagonal volumetric shafts underwater
+  float underwaterRayMask = 1.0 - smoothstep(0.0, 1.05, subDepth);
+  float rayRefractShift = slope * 0.68;
+  float uRayBand = fbm(vec2((rayAngle + rayRefractShift * 0.16) * 14.0 + t * 0.065, rayDist * 0.95 - t * 0.085));
+  float uRayFine = fbm(vec2((rayAngle - rayRefractShift * 0.09) * 28.0 - t * 0.055, rayDist * 1.45));
+  float uRays = pow(clamp(uRayBand * 0.62 + uRayFine * 0.58, 0.0001, 1.0), 2.55);
+  waterCol += mix(rayCyan, skyBright, 0.18) * mainCone * uRays * underwaterRayMask * 0.52;
 
-  // Faint deep ocean horizontal current drift
-  float deepCurrent = fbm(vec2(xShift * aspect * 1.8 - t * 0.035, subDepth * 3.0));
-  waterCol += vec3(0.02, 0.10, 0.17) * deepCurrent * (1.0 - subDepth * 0.65) * 0.35;
+  // Deep brooding horizontal storm swell drift
+  float deepCurrent = fbm(vec2(xShift * aspect * 2.1 - t * 0.075, subDepth * 3.4));
+  waterCol += vec3(0.01, 0.048, 0.088) * deepCurrent * (1.0 - subDepth * 0.65) * 0.32;
 
   // ---------- COMPOSITE AT EXACT WAVE SURFACE ----------
   float belowFront = 1.0 - smoothstep(-0.0035, 0.0035, uv.y - frontY);
   vec3 color = mix(skyCol, waterCol, belowFront);
 
-  // Translucent glossy front-wave meniscus / bright specular surface ribbon
+  // Dramatic choppy front-wave meniscus + crest foam hiss on steep slopes
   float crestDist = abs(uv.y - frontY);
-  float rimSharp = 1.0 - smoothstep(0.0, 0.0055, crestDist);
-  float rimGlow = exp(-crestDist * 65.0);
-  // Dark refraction trough just beneath the lip gives real glass-surface thickness
-  float lipShadow = exp(-pow(max((frontY - uv.y) * 58.0, 0.0001), 1.2)) * step(uv.y, frontY + 0.001);
-  // Slope-driven sun specular highlight so crest glints as the wave rolls
-  float specular = clamp(0.45 + slope * 1.8, 0.2, 1.0) * (0.45 + 0.55 * centerShaft);
+  float rimSharp = 1.0 - smoothstep(0.0, 0.006, crestDist);
+  float rimGlow = exp(-crestDist * 68.0);
+  float lipShadow = exp(-pow(max((frontY - uv.y) * 52.0, 0.0001), 1.2)) * step(uv.y, frontY + 0.001);
+  float steepFoam = smoothstep(0.22, 0.65, abs(slope)) * (0.45 + 0.55 * fbm(vec2(xShift * 26.0 - t * 0.9, t * 0.4)));
+  float specular = clamp(0.35 + slope * 1.9, 0.18, 1.0) * (0.42 + 0.58 * centerShaft);
 
-  color *= 1.0 - lipShadow * 0.32;
-  color += mix(vec3(0.32, 0.72, 0.88), vec3(0.84, 0.96, 1.0), 0.55) * rimSharp * specular * 0.85;
-  color += vec3(0.18, 0.60, 0.78) * rimGlow * (0.28 + 0.32 * centerShaft);
+  color *= 1.0 - lipShadow * 0.48;
+  color += mix(vec3(0.18, 0.46, 0.60), vec3(0.68, 0.86, 0.95), steepFoam * 0.72 + 0.25) * rimSharp * (specular * 0.62 + steepFoam * 0.38);
+  color += vec3(0.10, 0.34, 0.48) * rimGlow * (0.20 + 0.22 * centerShaft);
 
-  // Subtle dark rim vignette so edges stay cinematic and deep
-  float vig = 1.0 - smoothstep(0.32, 1.42, length((uv - vec2(0.5, 0.5)) * vec2(1.08, 1.04)));
-  color *= mix(0.42, 1.0, vig);
+  // Deeper cinematic vignette
+  float vig = 1.0 - smoothstep(0.26, 1.32, length((uv - vec2(0.5, 0.52)) * vec2(1.12, 1.08)));
+  color *= mix(0.28, 1.0, vig);
 
   // OLED anti-banding micro-dither
   float dither = (hash(gl_FragCoord.xy + fract(u_time)) - 0.5) * 0.007;
@@ -655,7 +648,7 @@ export function OceanShaderBackdrop() {
         className="absolute inset-0"
         style={{
           background:
-            "linear-gradient(180deg, rgba(2, 10, 18, 0.18) 0%, rgba(2, 10, 18, 0.04) 46%, rgba(1, 7, 14, 0.34) 100%)",
+            "linear-gradient(180deg, rgba(1, 5, 11, 0.32) 0%, rgba(1, 6, 13, 0.22) 48%, rgba(1, 5, 11, 0.54) 100%)",
         }}
       />
     </div>
