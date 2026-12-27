@@ -1,0 +1,146 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-abyss: #02060d;
+  --color-trench: #050d1a;
+  --color-horizon: #0c2238;
+  --color-foam: #ecf4fa;
+  --color-mist: #9db6ca;
+  --color-slate-dim: #667f95;
+  --color-sea-cyan: #7ed9f0;
+  --color-sea-cyan-soft: rgba(126, 217, 240, 0.14);
+  --color-line: rgba(168, 216, 240, 0.12);
+  --color-line-strong: rgba(168, 216, 240, 0.24);
+  --font-sans: var(--font-plus-jakarta-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-cormorant-garamond), Georgia, serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-abyss: #02060d;
+  --bg-trench: #050d1a;
+  --ink-primary: #ecf4fa;
+  --ink-secondary: #9db6ca;
+  --accent-cyan: #7ed9f0;
+}
+
+html,
+body {
+  background-color: var(--bg-abyss);
+  color: var(--ink-primary);
+  min-height: 100%;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background: rgba(126, 217, 240, 0.28);
+  color: #f6fbff;
+}
+
+*:focus-visible {
+  outline: 1.5px solid rgba(126, 217, 240, 0.78);
+  outline-offset: 3px;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #02060d;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(157, 182, 202, 0.22);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(126, 217, 240, 0.42);
+}
+
+/* Deep Work chronometer GPU-composited animations */
+@keyframes ringOrbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes auraBreath {
+  0%,
+  100% {
+    transform: scale(0.94);
+    opacity: 0.62;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes avatarHalo {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.52;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 0.85;
+  }
+}
+
+@keyframes ripplePulse {
+  0% {
+    transform: scale(0.86);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scale(1.42);
+    opacity: 0;
+  }
+}
+
+.timer-orbit {
+  animation: ringOrbit 12s linear infinite;
+  transform-origin: center;
+}
+
+.timer-orbit-slow {
+  animation: ringOrbit 28s linear infinite reverse;
+  transform-origin: center;
+}
+
+.timer-aura {
+  animation: auraBreath 6s ease-in-out infinite;
+}
+
+.avatar-halo {
+  animation: avatarHalo 7s ease-in-out infinite;
+}
+
+.empty-ripple {
+  animation: ripplePulse 4.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.empty-ripple-delayed {
+  animation: ripplePulse 4.6s cubic-bezier(0.22, 1, 0.36, 1) 2.3s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .timer-orbit,
+  .timer-orbit-slow,
+  .timer-aura,
+  .avatar-halo,
+  .empty-ripple,
+  .empty-ripple-delayed {
+    animation: none !important;
+  }
+}

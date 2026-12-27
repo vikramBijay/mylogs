@@ -1,0 +1,17 @@
+{
+  "name": "MYLOG",
+  "short_name": "MYLOG",
+  "description": "Private photo memories and local-only deep work timer.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#06090f",
+  "theme_color": "#06090f",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
