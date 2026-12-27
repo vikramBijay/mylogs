@@ -45,8 +45,8 @@ jobs:
       - name: Build static export for Capacitor
         env:
           CAPACITOR_BUILD: "1"
-          # Optional public Vercel API URL (configure in GitHub Repo Settings -> Variables)
-          NEXT_PUBLIC_API_BASE_URL: ${{ vars.MYLOG_API_BASE_URL }}
+          # Uses GitHub Variable if set, otherwise defaults to the public Render API URL.
+          NEXT_PUBLIC_API_BASE_URL: ${{ vars.MYLOG_API_BASE_URL || 'https://mylogs-r1kd.onrender.com' }}
         run: npm run build
 
       - name: Add Android platform (if not present)
