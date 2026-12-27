@@ -122,9 +122,32 @@ export function useDeepWorkTimer() {
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("pagehide", handlePageHide);
 
+    // Capacitor Android background/foreground lifecycle heartbeat (no-op on web).
+    let removeCapListener: (() => void) | null = null;
+    void (async () => {
+      try {
+        const [{ Capacitor }, { App }] = await Promise.all([
+          import("@capacitor/core"),
+          import("@capacitor/app"),
+        ]);
+        if (!Capacitor.isNativePlatform()) {
+          return;
+        }
+        const handle = await App.addListener("appStateChange", () => {
+          syncHeartbeat();
+        });
+        removeCapListener = () => {
+          void handle.remove();
+        };
+      } catch {
+        // Safely ignored on web builds without native runtime.
+      }
+    })();
+
     return () => {
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("pagehide", handlePageHide);
+      removeCapListener?.();
     };
   }, []);
 

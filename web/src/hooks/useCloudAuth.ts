@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { getApiUrl } from "@/lib/config/apiBase";
 import type { ApiEnvelope, CloudAuthState } from "@/types/auth";
 
 interface SessionPayload {
@@ -26,7 +27,7 @@ export function useCloudAuth() {
   const refresh = useCallback(async () => {
     setState((prev) => ({ ...prev, loading: true, error: null }));
     try {
-      const response = await fetch("/api/auth/session", {
+      const response = await fetch(getApiUrl("/api/auth/session"), {
         method: "GET",
         credentials: "include",
         cache: "no-store",
@@ -76,7 +77,7 @@ export function useCloudAuth() {
   const signIn = useCallback(async (email: string, password: string) => {
     setState((prev) => ({ ...prev, error: null }));
     try {
-      const response = await fetch("/api/auth/login", {
+      const response = await fetch(getApiUrl("/api/auth/login"), {
         method: "POST",
         credentials: "include",
         headers: {
@@ -113,7 +114,7 @@ export function useCloudAuth() {
 
   const signOut = useCallback(async () => {
     try {
-      await fetch("/api/auth/logout", {
+      await fetch(getApiUrl("/api/auth/logout"), {
         method: "POST",
         credentials: "include",
       });

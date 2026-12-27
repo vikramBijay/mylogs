@@ -5,10 +5,16 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:capacitor": "node -e \"process.env.CAPACITOR_BUILD='1'; const { spawnSync } = require('node:child_process'); const r = spawnSync('npx', ['next', 'build'], { stdio: 'inherit', shell: true, env: process.env }); process.exit(r.status ?? 1);\"",
+    "cap:sync": "npx cap sync android",
     "start": "next start",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/filesystem": "^9.0.0",
     "framer-motion": "^12.23.12",
     "lucide-react": "^0.542.0",
     "next": "^15.5.3",
@@ -16,6 +22,7 @@
     "react-dom": "^19.1.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
     "@tailwindcss/postcss": "^4.1.13",
     "@types/node": "^22.18.0",
     "@types/react": "^19.1.12",

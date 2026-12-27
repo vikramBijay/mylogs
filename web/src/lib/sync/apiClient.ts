@@ -1,3 +1,4 @@
+import { getApiUrl } from "@/lib/config/apiBase";
 import type { ApiEnvelope } from "@/types/auth";
 import type { PhotoAsset } from "@/types/mylog";
 
@@ -14,7 +15,7 @@ export class CloudApiError extends Error {
 }
 
 async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(path, {
+  const response = await fetch(getApiUrl(path), {
     credentials: "include",
     cache: "no-store",
     ...init,
