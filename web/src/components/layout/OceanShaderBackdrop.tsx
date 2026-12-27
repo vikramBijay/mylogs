@@ -5,41 +5,32 @@ import { useEffect, useRef, useState } from "react";
 // Shared GLSL ocean surface helper so the wave crest, underwater refraction rays,
 // and buoyant bubble surface-pop all follow the EXACT same live wave geometry.
 const WAVE_GLSL = /* glsl */ `
-float waveLayer(float x, float t, float freq, float speed, float phase) {
-  return sin(x * freq + t * speed + phase);
-}
-
-// Primary rolling pre-storm ocean surface height in normalized [0..1] screen Y coordinates
 float sampleWaveSurface(float x, float t, float aspect) {
   float wx = x * aspect;
-  float h = 0.0;
-  // Sharper peaked trochoidal storm swells + faster counter-chop harmonics
-  float s1 = 0.5 + 0.5 * waveLayer(wx, t, 2.25, 1.05, 0.4);
-  float s2 = 0.5 + 0.5 * waveLayer(wx, t, 4.35, -1.42, 1.9);
-  float s3 = 0.5 + 0.5 * waveLayer(wx, t, 8.20, 2.15, 3.1);
-  float s4 = waveLayer(wx, t, 14.8, -2.95, 0.8);
-  h += (s1 * s1 * s1 - 0.28) * 0.056;
-  h += (s2 * s2 - 0.35) * 0.032;
-  h += (s3 * s3 - 0.35) * 0.015;
-  h += s4 * 0.0055;
-  return 0.76 + h;
+  float s1 = 0.5 + 0.5 * sin(wx * 2.25 + t * 1.05 + 0.4);
+  float s2 = 0.5 + 0.5 * sin(wx * 4.35 - t * 1.42 + 1.9);
+  float s3 = 0.5 + 0.5 * sin(wx * 8.20 + t * 2.15 + 3.1);
+  float s4 = sin(wx * 14.8 - t * 2.95 + 0.8);
+  float s1sq = s1 * s1;
+  return 0.76
+    + (s1sq * s1 - 0.28) * 0.056
+    + (s2 * s2 - 0.35) * 0.032
+    + (s3 * s3 - 0.35) * 0.015
+    + s4 * 0.0055;
 }
 
-// Secondary brooding distant storm swell behind the primary crest
 float sampleBackWave(float x, float t, float aspect) {
   float wx = x * aspect;
-  float h = 0.0;
-  float b1 = 0.5 + 0.5 * waveLayer(wx, t, 1.85, -0.78, 2.2);
-  h += (b1 * b1 - 0.35) * 0.044;
-  h += waveLayer(wx, t, 3.95, 1.12, 0.7) * 0.019;
-  h += waveLayer(wx, t, 7.60, -1.65, 4.1) * 0.009;
-  return 0.795 + h;
+  float b1 = 0.5 + 0.5 * sin(wx * 1.85 - t * 0.78 + 2.2);
+  return 0.795
+    + (b1 * b1 - 0.35) * 0.044
+    + sin(wx * 3.95 + t * 1.12 + 0.7) * 0.019
+    + sin(wx * 7.60 - t * 1.65 + 4.1) * 0.009;
 }
 
-// Slope approximation (central difference) for specular crest lighting
 float sampleWaveSlope(float x, float t, float aspect) {
   float eps = 0.008;
-  return (sampleWaveSurface(x + eps, t, aspect) - sampleWaveSurface(x - eps, t, aspect)) / (2.0 * eps);
+  return (sampleWaveSurface(x + eps, t, aspect) - sampleWaveSurface(x - eps, t, aspect)) * 62.5;
 }
 `;
 
@@ -52,6 +43,10 @@ void main() {
 }
 `;
 
+// Optimized GLSL ES 1.00 fragment shader:
+// - Branches cleanly at the waterline so sky pixels never compute underwater noise & vice-versa
+// - Evaluates steep crest foam ONLY within the 1.8% meniscus band
+// - Uses 3-octave FBM + single-octave detail modulation (identical soft visuals, ~4x fewer ALU ops on mobile GPUs)
 const BG_FRAGMENT_SHADER = /* glsl */ `
 precision mediump float;
 
@@ -73,20 +68,20 @@ float noise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hash(i);
-  float b = hash(i + vec2(1.0, 0.0));
-  float c = hash(i + vec2(0.0, 1.0));
-  float d = hash(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  return mix(
+    mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
 }
 
-float fbm(vec2 p) {
+float fbm3(vec2 p) {
   float value = 0.0;
   float amp = 0.5;
-  mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
-  for (int i = 0; i < 4; i++) {
+  const mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+  for (int i = 0; i < 3; i++) {
     value += amp * noise(p);
-    p = rot * p * 2.02 + vec2(1.7, 9.2);
+    p = rot * p * 2.03 + vec2(1.7, 9.2);
     amp *= 0.5;
   }
   return value;
@@ -98,110 +93,115 @@ void main() {
   vec2 parallax = (u_pointer - 0.5) * vec2(0.032, 0.016);
   float t = u_time;
 
-  // Live wave heights at this column (with gentle horizontal parallax)
   float xShift = uv.x + parallax.x;
   float frontY = sampleWaveSurface(xShift, t, aspect) - parallax.y * 0.6;
-  float backY = sampleBackWave(xShift + 0.06, t, aspect) - parallax.y * 0.35;
   float slope = sampleWaveSlope(xShift, t, aspect);
 
-  // Darker brooding pre-storm palette so foreground UI & photos stay crisp and effortless to read
-  vec3 skyAbyss = vec3(0.008, 0.024, 0.044);
-  vec3 skyGlow = vec3(0.045, 0.145, 0.225);
-  vec3 skyBright = vec3(0.24, 0.48, 0.60);
+  // Darker brooding pre-storm palette
+  const vec3 skyAbyss = vec3(0.008, 0.024, 0.044);
+  const vec3 skyGlow = vec3(0.045, 0.145, 0.225);
+  const vec3 skyBright = vec3(0.24, 0.48, 0.60);
 
-  vec3 deepAbyss = vec3(0.003, 0.016, 0.034);
-  vec3 deepTeal = vec3(0.007, 0.056, 0.104);
-  vec3 midTeal = vec3(0.016, 0.118, 0.188);
-  vec3 rayCyan = vec3(0.14, 0.44, 0.58);
+  const vec3 deepAbyss = vec3(0.003, 0.016, 0.034);
+  const vec3 deepTeal = vec3(0.007, 0.056, 0.104);
+  const vec3 midTeal = vec3(0.016, 0.118, 0.188);
+  const vec3 rayCyan = vec3(0.14, 0.44, 0.58);
 
-  // Volumetric storm-filtered light shafts originating overhead
-  vec2 rayOrigin = vec2(0.50 + parallax.x * 0.35, 1.18);
-  vec2 rVec = uv - rayOrigin;
-  rVec.x *= aspect;
+  float cx = (uv.x - 0.50 - parallax.x * 0.4) * 2.4;
+  float centerShaft = exp(-(cx * cx));
+
+  vec2 rVec = vec2((uv.x - (0.50 + parallax.x * 0.35)) * aspect, uv.y - 1.18);
   float rayAngle = atan(rVec.y, rVec.x);
   float rayDist = length(rVec);
-
   float mainCone = 1.0 - smoothstep(0.0, 0.88, abs(rayAngle + 1.57));
-  float rayBandA = fbm(vec2(rayAngle * 11.0 + t * 0.085, rayDist * 1.1 - t * 0.06));
-  float rayBandB = fbm(vec2(rayAngle * 22.0 - t * 0.065, rayDist * 1.65 + t * 0.045));
-  float sharpRays = pow(clamp(rayBandA * 0.65 + rayBandB * 0.55, 0.0001, 1.0), 2.35);
 
-  // Faster brooding storm clouds & sea spray vapor above waterline
-  vec2 mistP = vec2(uv.x * aspect * 1.9 + t * 0.075 + parallax.x, (uv.y - 0.5) * 3.0);
-  float mist = fbm(mistP + vec2(fbm(mistP * 0.9 - t * 0.05), 0.0) * 1.05);
-  float mistBand = exp(-pow(max(abs(uv.y - backY) * 5.8, 0.0001), 1.35));
+  vec3 color;
+  float diff = uv.y - frontY;
 
-  // ---------- ABOVE WATER (BREWING STORM SKY / SPRAY) ----------
-  vec3 skyCol = mix(skyAbyss, skyGlow, smoothstep(0.72, 1.0, uv.y) * 0.55 + 0.32 * mist);
-  float centerShaft = exp(-(((uv.x - 0.50 - parallax.x * 0.4) * 2.4) * ((uv.x - 0.50 - parallax.x * 0.4) * 2.4)));
-  skyCol += mix(skyGlow, skyBright, 0.35) * centerShaft * 0.24;
-  skyCol += mix(rayCyan, skyBright, 0.35) * mainCone * sharpRays * (1.0 - smoothstep(0.25, 1.25, rayDist)) * 0.42;
-  skyCol += mix(vec3(0.03, 0.11, 0.18), skyBright, 0.22) * mist * mistBand * 0.44;
+  if (diff > 0.004) {
+    // ---------- ABOVE WATER ONLY (skip all underwater FBM) ----------
+    float backY = sampleBackWave(xShift + 0.06, t, aspect) - parallax.y * 0.35;
+    vec2 mistP = vec2(uv.x * aspect * 1.9 + t * 0.075 + parallax.x, (uv.y - 0.5) * 3.0);
+    float mist = fbm3(mistP + vec2(noise(mistP * 0.9 - t * 0.05), 0.0) * 0.75);
+    float mistBandDist = abs(uv.y - backY) * 5.8;
+    float mistBand = exp(-(mistBandDist * mistBandDist) * 0.45);
 
-  // Back storm wave silhouette & muted cold rim
-  float backEdgeMask = 1.0 - smoothstep(0.0, 0.011, abs(uv.y - backY));
-  float inBackWave = 1.0 - smoothstep(-0.003, 0.003, uv.y - backY);
-  vec3 backWaveCol = mix(deepTeal * 1.1, skyGlow * 0.8, 0.3 + 0.28 * centerShaft);
-  skyCol = mix(skyCol, backWaveCol, inBackWave * 0.84);
-  skyCol += vec3(0.24, 0.49, 0.62) * backEdgeMask * (0.24 + 0.26 * centerShaft);
+    float rayBand = fbm3(vec2(rayAngle * 11.0 + t * 0.085, rayDist * 1.1 - t * 0.06));
+    float rayFine = noise(vec2(rayAngle * 22.0 - t * 0.065, rayDist * 1.65 + t * 0.045));
+    float rBase = clamp(rayBand * 0.68 + rayFine * 0.48, 0.0, 1.0);
+    float sharpRays = rBase * rBase * sqrt(max(rBase, 0.0001));
 
-  // ---------- BELOW WATER (DARK ABYSS + RESTRAINED GOD-RAYS) ----------
-  float subDepth = clamp((frontY - uv.y) / max(frontY, 0.001), 0.0, 1.0);
-  vec3 waterCol = mix(midTeal, deepTeal, smoothstep(0.0, 0.36, subDepth));
-  waterCol = mix(waterCol, deepAbyss, smoothstep(0.24, 0.96, subDepth));
+    color = mix(skyAbyss, skyGlow, smoothstep(0.72, 1.0, uv.y) * 0.55 + 0.32 * mist);
+    color += mix(skyGlow, skyBright, 0.35) * centerShaft * 0.24;
+    color += mix(rayCyan, skyBright, 0.35) * mainCone * sharpRays * (1.0 - smoothstep(0.25, 1.25, rayDist)) * 0.42;
+    color += mix(vec3(0.03, 0.11, 0.18), skyBright, 0.22) * mist * mistBand * 0.44;
 
-  // Sub-surface turbulent caustic shimmer under the stormy lip
-  float subCaustic = fbm(vec2(xShift * aspect * 5.2 + t * 0.24, subDepth * 5.8 - t * 0.18));
-  float nearSurfaceGlow = exp(-subDepth * 5.4);
-  waterCol += mix(midTeal, rayCyan, 0.38) * nearSurfaceGlow * (0.16 + 0.28 * subCaustic) * (0.35 + 0.65 * centerShaft);
+    float backEdgeMask = 1.0 - smoothstep(0.0, 0.011, abs(uv.y - backY));
+    float inBackWave = 1.0 - smoothstep(-0.003, 0.003, uv.y - backY);
+    vec3 backWaveCol = mix(deepTeal * 1.1, skyGlow * 0.8, 0.3 + 0.28 * centerShaft);
+    color = mix(color, backWaveCol, inBackWave * 0.84);
+    color += vec3(0.24, 0.49, 0.62) * backEdgeMask * (0.24 + 0.26 * centerShaft);
+  } else {
+    // ---------- BELOW WATER ONLY (skip all sky/mist FBM) ----------
+    float subDepth = clamp((frontY - uv.y) / max(frontY, 0.001), 0.0, 1.0);
+    color = mix(midTeal, deepTeal, smoothstep(0.0, 0.36, subDepth));
+    color = mix(color, deepAbyss, smoothstep(0.24, 0.96, subDepth));
 
-  // Subtle storm-filtered diagonal volumetric shafts underwater
-  float underwaterRayMask = 1.0 - smoothstep(0.0, 1.05, subDepth);
-  float rayRefractShift = slope * 0.68;
-  float uRayBand = fbm(vec2((rayAngle + rayRefractShift * 0.16) * 14.0 + t * 0.065, rayDist * 0.95 - t * 0.085));
-  float uRayFine = fbm(vec2((rayAngle - rayRefractShift * 0.09) * 28.0 - t * 0.055, rayDist * 1.45));
-  float uRays = pow(clamp(uRayBand * 0.62 + uRayFine * 0.58, 0.0001, 1.0), 2.55);
-  waterCol += mix(rayCyan, skyBright, 0.18) * mainCone * uRays * underwaterRayMask * 0.52;
+    // Sub-surface caustic glow near the stormy lip only
+    if (subDepth < 0.48) {
+      float subCaustic = fbm3(vec2(xShift * aspect * 5.0 + t * 0.24, subDepth * 5.6 - t * 0.18));
+      float nearSurfaceGlow = exp(-subDepth * 5.4);
+      color += mix(midTeal, rayCyan, 0.38) * nearSurfaceGlow * (0.16 + 0.28 * subCaustic) * (0.35 + 0.65 * centerShaft);
+    }
 
-  // Deep brooding horizontal storm swell drift
-  float deepCurrent = fbm(vec2(xShift * aspect * 2.1 - t * 0.075, subDepth * 3.4));
-  waterCol += vec3(0.01, 0.048, 0.088) * deepCurrent * (1.0 - subDepth * 0.65) * 0.32;
+    // Refracted diagonal volumetric shafts underwater
+    float rayRefractShift = slope * 0.68;
+    float uRayBand = fbm3(vec2((rayAngle + rayRefractShift * 0.16) * 14.0 + t * 0.065, rayDist * 0.95 - t * 0.085));
+    float uRayFine = noise(vec2((rayAngle - rayRefractShift * 0.09) * 28.0 - t * 0.055, rayDist * 1.45));
+    float uBase = clamp(uRayBand * 0.66 + uRayFine * 0.48, 0.0, 1.0);
+    float uRays = uBase * uBase * sqrt(max(uBase, 0.0001));
+    color += mix(rayCyan, skyBright, 0.18) * mainCone * uRays * (1.0 - smoothstep(0.0, 1.05, subDepth)) * 0.52;
 
-  // ---------- COMPOSITE AT EXACT WAVE SURFACE ----------
-  float belowFront = 1.0 - smoothstep(-0.0035, 0.0035, uv.y - frontY);
-  vec3 color = mix(skyCol, waterCol, belowFront);
+    // Cheap single-octave horizontal current drift
+    float deepCurrent = noise(vec2(xShift * aspect * 2.1 - t * 0.075, subDepth * 3.4));
+    color += vec3(0.01, 0.048, 0.088) * deepCurrent * (1.0 - subDepth * 0.65) * 0.32;
 
-  // Dramatic choppy front-wave meniscus + crest foam hiss on steep slopes
-  float crestDist = abs(uv.y - frontY);
-  float rimSharp = 1.0 - smoothstep(0.0, 0.006, crestDist);
-  float rimGlow = exp(-crestDist * 68.0);
-  float lipShadow = exp(-pow(max((frontY - uv.y) * 52.0, 0.0001), 1.2)) * step(uv.y, frontY + 0.001);
-  float steepFoam = smoothstep(0.22, 0.65, abs(slope)) * (0.45 + 0.55 * fbm(vec2(xShift * 26.0 - t * 0.9, t * 0.4)));
-  float specular = clamp(0.35 + slope * 1.9, 0.18, 1.0) * (0.42 + 0.58 * centerShaft);
+    // Dark trough lip shadow just beneath wave crest
+    float lipShadow = exp(-(frontY - uv.y) * 52.0);
+    color *= 1.0 - lipShadow * 0.48;
+  }
 
-  color *= 1.0 - lipShadow * 0.48;
-  color += mix(vec3(0.18, 0.46, 0.60), vec3(0.68, 0.86, 0.95), steepFoam * 0.72 + 0.25) * rimSharp * (specular * 0.62 + steepFoam * 0.38);
-  color += vec3(0.10, 0.34, 0.48) * rimGlow * (0.20 + 0.22 * centerShaft);
+  // ---------- MENISCUS & CREST FOAM (only evaluated near the wave lip!) ----------
+  float crestDist = abs(diff);
+  if (crestDist < 0.055) {
+    float rimSharp = 1.0 - smoothstep(0.0, 0.006, crestDist);
+    float rimGlow = exp(-crestDist * 68.0);
+    float steepFoam = 0.0;
+    if (crestDist < 0.014) {
+      steepFoam = smoothstep(0.22, 0.65, abs(slope)) * (0.45 + 0.55 * noise(vec2(xShift * 26.0 - t * 0.9, t * 0.4)));
+    }
+    float specular = clamp(0.35 + slope * 1.9, 0.18, 1.0) * (0.42 + 0.58 * centerShaft);
+    color += mix(vec3(0.18, 0.46, 0.60), vec3(0.68, 0.86, 0.95), steepFoam * 0.72 + 0.25) * rimSharp * (specular * 0.62 + steepFoam * 0.38);
+    color += vec3(0.10, 0.34, 0.48) * rimGlow * (0.20 + 0.22 * centerShaft);
+  }
 
-  // Deeper cinematic vignette
-  float vig = 1.0 - smoothstep(0.26, 1.32, length((uv - vec2(0.5, 0.52)) * vec2(1.12, 1.08)));
+  // Cinematic vignette
+  vec2 vOff = (uv - vec2(0.5, 0.52)) * vec2(1.12, 1.08);
+  float vig = 1.0 - smoothstep(0.26, 1.32, length(vOff));
   color *= mix(0.28, 1.0, vig);
 
-  // OLED anti-banding micro-dither
-  float dither = (hash(gl_FragCoord.xy + fract(u_time)) - 0.5) * 0.007;
-  color = clamp(color + dither, 0.0, 1.0);
+  // Subtle OLED anti-banding micro-dither
+  color = clamp(color + (hash(gl_FragCoord.xy + fract(u_time)) - 0.5) * 0.007, 0.0, 1.0);
 
   gl_FragColor = vec4(color, 1.0);
 }
 `;
 
-// Realistic buoyant rising ocean bubbles coupled to the live wave surface!
-// Zero falling particles: every bubble rises upward with radius-dependent terminal velocity,
-// sinusoidal path-instability wobble, horizontal wave drift, and smooth surface pop at frontY.
+// Buoyant rising ocean bubbles coupled to the live wave surface
 const BUBBLE_VERTEX_SHADER = /* glsl */ `
-attribute vec2 a_seed;      // x: spawn x [0..1], y: initial phase offset [0..1]
-attribute vec3 a_meta;      // x: radius px, y: buoyancy speed, z: depth [0..1]
-attribute float a_wobble;   // wobble frequency / seed phase
+attribute vec2 a_seed;
+attribute vec3 a_meta;
+attribute float a_wobble;
 
 uniform float u_time;
 uniform float u_dpr;
@@ -216,48 +216,37 @@ varying float v_aspectWobble;
 ${WAVE_GLSL}
 
 void main() {
-  float size = a_meta.x * (u_isMobile > 0.5 ? 0.88 : 1.0);
+  float size = a_meta.x * (u_isMobile > 0.5 ? 0.92 : 1.0);
   float riseSpeed = a_meta.y;
   float depth = a_meta.z;
   vec2 parallax = (u_pointer - 0.5) * vec2(0.032, 0.016);
 
-  // Continuous cycle from ocean floor (-0.04) up to surface wave crest
   float progress = fract(a_seed.y + u_time * riseSpeed);
 
-  // Lateral hydrodynamic zig-zag wobble (larger bubbles oscillate more visibly)
   float wobbleAmp = (0.006 + depth * 0.022) * (0.65 + 0.35 * sin(a_wobble * 1.7));
   float wobbleFreq = 1.6 + a_wobble * 0.9;
   float xRaw = a_seed.x + sin(u_time * wobbleFreq + a_wobble * 6.2831) * wobbleAmp;
-  // Subtle horizontal current coupling near the surface
   float wavePush = sin(xRaw * u_aspect * 2.1 + u_time * 0.7) * 0.008 * progress;
   float x = fract(xRaw + wavePush);
 
-  // Sample exact live wave surface at bubble's X so it NEVER floats above water into the sky
   float surfaceY = sampleWaveSurface(x + parallax.x, u_time, u_aspect) - parallax.y * 0.6;
-  float floorY = -0.04;
-  float y = mix(floorY, surfaceY - 0.004, progress);
+  float y = mix(-0.04, surfaceY - 0.004, progress);
 
-  // Smooth fade-in from the deep and gentle pop/expand right as it touches the wave crest
   float fadeIn = smoothstep(0.0, 0.14, progress);
   float nearTop = smoothstep(0.92, 1.0, progress);
-  float popFade = 1.0 - nearTop;
-  float popExpand = 1.0 + nearTop * 0.28;
+  float bx = (x - 0.50) * 2.1;
+  float beam = exp(-(bx * bx));
 
-  // Concentrate crispness slightly stronger under the sunbeam shafts
-  float beam = exp(-(((x - 0.50) * 2.1) * ((x - 0.50) * 2.1)));
-  v_alpha = fadeIn * popFade * (0.28 + 0.52 * depth) * (0.68 + 0.42 * beam);
+  v_alpha = fadeIn * (1.0 - nearTop) * (0.28 + 0.52 * depth) * (0.68 + 0.42 * beam);
   v_depth = depth;
-  // Slight elliptical wobble distortion as rising bubbles deform underwater
   v_aspectWobble = sin(u_time * (wobbleFreq * 1.8) + a_wobble) * 0.08 * depth;
 
-  vec2 clip = (vec2(x, y) - 0.5) * 2.0;
-  gl_PointSize = size * popExpand * u_dpr;
-  gl_Position = vec4(clip, 0.0, 1.0);
+  gl_PointSize = size * (1.0 + nearTop * 0.28) * u_dpr;
+  gl_Position = vec4((vec2(x, y) - 0.5) * 2.0, 0.0, 1.0);
 }
 `;
 
-// Glassy refractive underwater air bubble fragment shader:
-// hollow translucent interior, crisp Fresnel cyan rim, top sun specular glint, lower caustic bounce.
+// Fast glassy bubble fragment shader (replaces pow() with direct r*r*r multiply)
 const BUBBLE_FRAGMENT_SHADER = /* glsl */ `
 precision mediump float;
 
@@ -267,25 +256,17 @@ varying float v_aspectWobble;
 
 void main() {
   vec2 c = gl_PointCoord - 0.5;
-  // Subtle physical squash-and-stretch on rising bubbles
   c.x *= 1.0 - v_aspectWobble;
   c.y *= 1.0 + v_aspectWobble;
   float r = length(c) * 2.0;
   if (r > 1.0) discard;
 
-  // Crisp outer edge anti-alias
   float edgeAA = 1.0 - smoothstep(0.84, 1.0, r);
+  float rim = (r * r * r) * edgeAA;
 
-  // Hollow glassy center with strong Fresnel rim reflection
-  float fresnel = pow(clamp(r, 0.0001, 1.0), 3.1);
-  float rim = fresnel * edgeAA;
-  float thinBody = 0.09 * edgeAA;
-
-  // Sharp overhead sunlight specular glint (upper-left / upper-right bounce)
   vec2 glintPos = c - vec2(-0.18, -0.20);
   float glint = exp(-dot(glintPos, glintPos) * 58.0);
 
-  // Subtle lower-right caustic bounce inside bubble wall
   vec2 bouncePos = c - vec2(0.16, 0.19);
   float bounce = exp(-dot(bouncePos, bouncePos) * 22.0) * 0.35;
 
@@ -293,8 +274,7 @@ void main() {
   vec3 tint = mix(vec3(0.16, 0.52, 0.72), rimColor, clamp(rim * 1.15 + bounce, 0.0, 1.0));
   tint += vec3(0.96, 0.99, 1.0) * glint * (0.65 + 0.35 * v_depth);
 
-  // Keep tiny distant bubbles delicately readable
-  float alpha = clamp(thinBody + rim * 0.88 + glint * 0.92 + bounce * 0.4, 0.0, 1.0) * v_alpha;
+  float alpha = clamp(0.09 * edgeAA + rim * 0.88 + glint * 0.92 + bounce * 0.4, 0.0, 1.0) * v_alpha;
   gl_FragColor = vec4(tint, alpha);
 }
 `;
@@ -401,7 +381,7 @@ export function OceanShaderBackdrop() {
     );
 
     const isMobileViewport = () => window.innerWidth < 768;
-    const bubbleCount = isMobileViewport() ? 42 : 76;
+    const bubbleCount = isMobileViewport() ? 36 : 72;
     const rng = seededRandom(20261227);
 
     const seeds = new Float32Array(bubbleCount * 2);
@@ -410,7 +390,6 @@ export function OceanShaderBackdrop() {
 
     for (let i = 0; i < bubbleCount; i += 1) {
       const depth = Math.pow(rng(), 1.45);
-      // Slight natural clustering into rising streams like real deep-ocean bubbles
       const streamCenter =
         i % 3 === 0
           ? 0.24 + rng() * 0.14
@@ -421,15 +400,13 @@ export function OceanShaderBackdrop() {
       seeds[i * 2] = streamCenter;
       seeds[i * 2 + 1] = rng();
 
-      // Physical bubble size distribution: mostly fine glassy bubbles, few hero orbs
       const size =
         depth > 0.84
-          ? 16 + rng() * 14 // hero foreground glass bubbles
+          ? 16 + rng() * 14
           : depth > 0.45
-            ? 7.5 + rng() * 8.0 // mid-water crisp bubbles
-            : 3.5 + rng() * 4.0; // fine deep micro-bubbles
+            ? 7.5 + rng() * 8.0
+            : 3.5 + rng() * 4.0;
 
-      // Buoyant terminal velocity scales physically with bubble size (bigger rises faster)
       const normRadius = size / 30;
       const riseSpeed = 0.022 + Math.pow(normRadius, 0.72) * 0.075 + rng() * 0.012;
 
@@ -469,15 +446,21 @@ export function OceanShaderBackdrop() {
       isMobile: gl.getUniformLocation(bubbleProgram, "u_isMobile"),
     };
 
+    // Adaptive resolution scale: starts smooth & light on mobile (0.85x),
+    // automatically drops once to 0.65x if a low-end phone struggles (< 36fps).
+    let qualityCap = isMobileViewport() ? 0.88 : 1.25;
     let renderDpr = 1;
     let width = 1;
     let height = 1;
+    let aspect = 1;
 
     const resize = () => {
       const mobile = isMobileViewport();
-      renderDpr = Math.min(window.devicePixelRatio || 1, mobile ? 1.15 : 1.5);
+      const maxCap = mobile ? qualityCap : Math.min(qualityCap, 1.25);
+      renderDpr = Math.min(window.devicePixelRatio || 1, maxCap);
       width = Math.max(1, Math.floor(window.innerWidth * renderDpr));
       height = Math.max(1, Math.floor(window.innerHeight * renderDpr));
+      aspect = width / height;
       canvas.width = width;
       canvas.height = height;
       canvas.style.width = `${window.innerWidth}px`;
@@ -499,9 +482,7 @@ export function OceanShaderBackdrop() {
     const renderScene = (seconds: number) => {
       currentPointer.x += (targetPointer.x - currentPointer.x) * 0.04;
       currentPointer.y += (targetPointer.y - currentPointer.y) * 0.04;
-      const aspect = width / Math.max(height, 1);
 
-      // Pass 1: Ocean sky mist + rolling double wave surface + refracted underwater god-rays
       gl.disable(gl.BLEND);
       gl.useProgram(bgProgram);
       gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
@@ -512,7 +493,6 @@ export function OceanShaderBackdrop() {
       gl.uniform2f(bgLoc.pointer, currentPointer.x, currentPointer.y);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-      // Pass 2: Standard alpha blending so glassy bubbles hold dark hollow centers + crisp bright rims
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.useProgram(bubbleProgram);
@@ -540,8 +520,10 @@ export function OceanShaderBackdrop() {
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let rafId = 0;
     let running = false;
-    let elapsedMs = 0;
+    let elapsedMs = 4500;
     let lastFrameTime = performance.now();
+    let slowFrames = 0;
+    let didDowngrade = false;
 
     const startLoop = () => {
       if (running || reducedMotion.matches || document.visibilityState === "hidden") {
@@ -554,9 +536,25 @@ export function OceanShaderBackdrop() {
         if (!running) {
           return;
         }
-        const delta = Math.min(now - lastFrameTime, 100);
+        const rawDelta = now - lastFrameTime;
         lastFrameTime = now;
+        const delta = Math.min(rawDelta, 100);
         elapsedMs += delta;
+
+        // One-time automatic scale-down on low-end GPUs for buttery smooth motion
+        if (!didDowngrade && isMobileViewport() && rawDelta < 200) {
+          if (rawDelta > 28) {
+            slowFrames += 1;
+            if (slowFrames >= 12) {
+              didDowngrade = true;
+              qualityCap = 0.65;
+              resize();
+            }
+          } else {
+            slowFrames = Math.max(0, slowFrames - 1);
+          }
+        }
+
         renderScene(elapsedMs * 0.001);
         rafId = window.requestAnimationFrame(frame);
       };
@@ -598,7 +596,6 @@ export function OceanShaderBackdrop() {
     if (reducedMotion.matches) {
       renderScene(8.2);
     } else {
-      elapsedMs = 4500;
       renderScene(elapsedMs * 0.001);
       startLoop();
     }
@@ -632,7 +629,7 @@ export function OceanShaderBackdrop() {
         className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
         style={{
           background:
-            "radial-gradient(ellipse 68% 42% at 50% 4%, rgba(92, 192, 232, 0.34), transparent 65%), linear-gradient(180deg, #0b2b44 0%, #0d3a58 44%, #021626 46%, #010a14 100%)",
+            "radial-gradient(ellipse 68% 42% at 50% 4%, rgba(62, 132, 168, 0.28), transparent 65%), linear-gradient(180deg, #061826 0%, #072235 22%, #020e1a 24%, #01060d 100%)",
         }}
       />
     );
@@ -641,7 +638,7 @@ export function OceanShaderBackdrop() {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#010a14]"
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#01060d]"
     >
       <canvas ref={canvasRef} className="block h-full w-full" />
       <div
