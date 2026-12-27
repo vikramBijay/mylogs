@@ -1,39 +1,62 @@
 "use client";
 
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { Camera, Plus, User, X } from "lucide-react";
+import { Camera, Cloud, CloudOff, Plus, User, X } from "lucide-react";
 import { useResolvedImageUrl } from "@/hooks/useResolvedImageUrl";
 import { avatarOptimizedBlobKey } from "@/lib/sync/engine";
-import type { LocalProfile } from "@/types/mylog";
+import type { CloudAuthState } from "@/types/auth";
+import type { CloudSyncSnapshot, LocalProfile } from "@/types/mylog";
 
 interface ProfileHeaderProps {
   profile: LocalProfile;
+  auth: CloudAuthState;
+  syncSnapshot: CloudSyncSnapshot;
   onUpdateInfo: (patch: { name?: string; bio?: string }) => Promise<void>;
   onUpdateAvatar: (file: File) => Promise<void>;
   onOpenComposer: () => void;
+  onOpenSignIn: () => void;
+  onSignOut: () => void;
 }
 
 export function ProfileHeader({
   profile,
+  auth,
+  syncSnapshot,
   onUpdateInfo,
   onUpdateAvatar,
   onOpenComposer,
+  onOpenSignIn,
+  onSignOut,
 }: ProfileHeaderProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [editing, setEditing] = useState(false);
   const [viewerOpen, setViewerOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const [bioDraft, setBioDraft] = useState(profile.bio);
   const [saving, setSaving] = useState(false);
 
+  // Use original uncropped resolution for full-screen DP viewer.
   const avatarUrl = useResolvedImageUrl({
+    photo: profile.avatar,
+    localOptimizedKey: null,
+    localOriginalKey: profile.avatarPendingBlobKey,
+    maxWidth: 2000,
+  });
+
+  const thumbAvatarUrl = useResolvedImageUrl({
     photo: profile.avatar,
     localOptimizedKey: profile.avatar
       ? avatarOptimizedBlobKey(profile.avatar.clientId)
       : null,
     localOriginalKey: profile.avatarPendingBlobKey,
-    maxWidth: 1080,
+    maxWidth: 480,
   });
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     if (!viewerOpen) {
@@ -78,11 +101,22 @@ export function ProfileHeader({
     await onUpdateAvatar(file);
   };
 
+  const cloudTitle = auth.authenticated
+    ? syncSnapshot.failedCount > 0
+      ? `${syncSnapshot.failedCount} retrying · tap to sign out`
+      : syncSnapshot.pendingCount > 0
+        ? `${syncSnapshot.pendingCount} pending · tap to sign out`
+        : "Synced · tap to sign out"
+    : "Cloud sync paused · tap to sign in";
+
   return (
-    <section className="flex flex-col items-center px-6 pb-10 pt-8 text-center sm:pb-14 sm:pt-14">
+    <section
+      className="flex flex-col items-center px-6 pb-8 text-center sm:pb-12"
+      style={{ paddingTop: "max(2.75rem, env(safe-area-inset-top))" }}
+    >
       <h1 className="sr-only">Memories</h1>
 
-      {/* Centered circular DP — circle opens full-screen DP viewer; camera badge uploads/replaces */}
+      {/* Centered circular DP: tap circle to view full uncropped image; camera badge to change */}
       <div className="relative flex items-center justify-center">
         <div
           aria-hidden="true"
@@ -100,29 +134,34 @@ export function ProfileHeader({
         <motion.button
           type="button"
           whileTap={{ scale: 0.96 }}
-          onClick={() => setViewerOpen(true)}
-          aria-label="View profile picture"
-          className="group relative flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border border-[var(--color-sea-cyan)]/35 bg-[#040d18]/92 shadow-[0_20px_54px_rgba(0,0,0,0.68)] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/65 sm:h-36 sm:w-36"
+          onClick={() => {
+            if (avatarUrl || thumbAvatarUrl) {
+              setViewerOpen(true);
+            } else {
+              fileInputRef.current?.click();
+            }
+          }}
+          aria-label={avatarUrl || thumbAvatarUrl ? "View profile picture" : "Add profile picture"}
+          className="group relative flex h-28 w-28 items-center justify-center overflow-hidden rounded-full border border-[var(--color-sea-cyan)]/35 bg-[#040d18]/92 shadow-[0_20px_54px_rgba(0,0,0,0.68)] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/65 sm:h-32 sm:w-32"
         >
-          {avatarUrl ? (
+          {thumbAvatarUrl ? (
             <img
-              src={avatarUrl}
+              src={thumbAvatarUrl}
               alt="Profile picture"
-              className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+              className="h-full w-full object-cover"
             />
           ) : (
             <User className="h-10 w-10 text-[var(--color-sea-cyan)]/75" strokeWidth={1.15} />
           )}
         </motion.button>
 
-        {/* Camera icon exclusively handles uploading/changing the profile image */}
         <motion.button
           type="button"
           whileTap={{ scale: 0.92 }}
           onClick={() => fileInputRef.current?.click()}
-          aria-label="Add or change profile photo"
+          aria-label="Change profile photo"
           title="Change profile photo"
-          className="absolute bottom-0 right-0 flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-line-strong)] bg-[#05101d]/95 text-[var(--color-foam)] shadow-[0_8px_22px_rgba(0,0,0,0.65)] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/70 hover:text-[var(--color-sea-cyan)] sm:h-10 sm:w-10"
+          className="absolute bottom-0 right-0 flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-line-strong)] bg-[#05101d]/95 text-[var(--color-foam)] shadow-[0_8px_22px_rgba(0,0,0,0.65)] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/70 hover:text-[var(--color-sea-cyan)]"
         >
           <Camera className="h-4 w-4" strokeWidth={1.65} />
         </motion.button>
@@ -136,12 +175,12 @@ export function ProfileHeader({
         />
       </div>
 
-      {/* High-contrast description directly beneath circular DP (no name) */}
-      <div className="mt-6 w-full max-w-md">
+      {/* High-contrast description directly beneath circular DP */}
+      <div className="mt-5 w-full max-w-md">
         {editing ? (
           <form
             onSubmit={handleSave}
-            className="space-y-3 rounded-xl border border-white/[0.12] bg-[#020812]/78 px-4 py-4 shadow-[0_18px_48px_rgba(0,0,0,0.55)] backdrop-blur-md"
+            className="space-y-3 rounded-xl border border-white/[0.12] bg-[#020812]/80 px-4 py-4 shadow-[0_18px_48px_rgba(0,0,0,0.55)] backdrop-blur-md"
           >
             <textarea
               rows={2}
@@ -156,7 +195,7 @@ export function ProfileHeader({
               aria-label="Profile description"
               placeholder="Write a short description…"
               autoFocus
-              className="w-full resize-none border-b border-[var(--color-sea-cyan)]/55 bg-transparent px-2 py-1.5 text-center font-serif text-[1.3rem] leading-relaxed text-[#f4f9fd] placeholder:text-[var(--color-mist)]/60 focus:border-[var(--color-sea-cyan)] focus:outline-none"
+              className="w-full resize-none border-b border-[var(--color-sea-cyan)]/55 bg-transparent px-2 py-1.5 text-center font-serif text-[1.25rem] leading-relaxed text-[#f4f9fd] placeholder:text-[var(--color-mist)]/60 focus:border-[var(--color-sea-cyan)] focus:outline-none"
             />
             <div className="flex items-center justify-center gap-6 pt-1 text-[0.875rem]">
               <button
@@ -180,7 +219,7 @@ export function ProfileHeader({
             type="button"
             onClick={openEditor}
             aria-label="Edit description"
-            className="mx-auto block min-h-[2.5rem] w-full rounded-md px-3 py-1 font-serif text-[1.5rem] leading-relaxed tracking-[0.02em] text-[#f4f9fd] drop-shadow-[0_2px_14px_rgba(0,0,0,0.92)] transition-opacity active:opacity-70 hover:opacity-85 sm:text-[1.65rem]"
+            className="mx-auto block min-h-[2.25rem] w-full rounded-md px-3 py-1 font-serif text-[1.35rem] leading-relaxed tracking-[0.02em] text-[#f4f9fd] drop-shadow-[0_2px_14px_rgba(0,0,0,0.92)] transition-opacity active:opacity-70 hover:opacity-85 sm:text-[1.5rem]"
           >
             {profile.bio ? (
               profile.bio
@@ -193,85 +232,85 @@ export function ProfileHeader({
         )}
       </div>
 
-      {/* Primary glassmorphic Add Photo control */}
-      <motion.button
-        type="button"
-        whileTap={{ scale: 0.96 }}
-        onClick={onOpenComposer}
-        className="mt-7 inline-flex min-h-[2.875rem] items-center justify-center gap-2 rounded-full border border-[var(--color-sea-cyan)]/38 bg-[#041221]/72 px-7 text-[0.875rem] font-medium tracking-[0.02em] text-[#f4f9fd] shadow-[0_14px_40px_rgba(0,0,0,0.55)] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/75 hover:bg-[#082038]/80"
-      >
-        <Plus className="h-4 w-4 text-[var(--color-sea-cyan)]" strokeWidth={1.85} />
-        Add photo
-      </motion.button>
+      {/* Primary Add Photo button + discreet cloud auth trigger */}
+      <div className="mt-6 flex items-center justify-center gap-2.5">
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.96 }}
+          onClick={onOpenComposer}
+          className="inline-flex min-h-[2.75rem] items-center justify-center gap-2 rounded-full border border-[var(--color-sea-cyan)]/38 bg-[#041221]/72 px-6 text-[0.875rem] font-medium tracking-[0.02em] text-[#f4f9fd] shadow-[0_14px_40px_rgba(0,0,0,0.55)] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/75 hover:bg-[#082038]/80"
+        >
+          <Plus className="h-4 w-4 text-[var(--color-sea-cyan)]" strokeWidth={1.85} />
+          Add photo
+        </motion.button>
 
-      {/* Full-screen Profile Picture Viewer (opened by tapping the circle) */}
-      <AnimatePresence>
-        {viewerOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.24 }}
-            role="dialog"
-            aria-modal="true"
-            aria-label="Profile picture preview"
-            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#01050b]/94 px-6 backdrop-blur-xl"
-            style={{
-              paddingTop: "env(safe-area-inset-top)",
-              paddingBottom: "env(safe-area-inset-bottom)",
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setViewerOpen(false)}
-              aria-label="Close profile viewer"
-              className="fixed right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.12] bg-[#040e1a]/80 text-[#f4f9fd] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/60 hover:text-[var(--color-sea-cyan)]"
-              style={{ top: "max(1rem, env(safe-area-inset-top))" }}
-            >
-              <X className="h-5 w-5" strokeWidth={1.6} />
-            </button>
+        <button
+          type="button"
+          onClick={() => (auth.authenticated ? onSignOut() : onOpenSignIn())}
+          aria-label={cloudTitle}
+          title={cloudTitle}
+          className="relative flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.12] bg-[#041221]/68 text-[var(--color-mist)] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/50 hover:text-[var(--color-foam)]"
+        >
+          {auth.authenticated ? (
+            <Cloud
+              className={`h-4 w-4 ${
+                syncSnapshot.failedCount > 0
+                  ? "text-rose-300"
+                  : "text-[var(--color-sea-cyan)]"
+              }`}
+              strokeWidth={1.65}
+            />
+          ) : (
+            <CloudOff className="h-4 w-4 text-[var(--color-mist)]/80" strokeWidth={1.65} />
+          )}
+        </button>
+      </div>
 
-            <motion.div
-              initial={{ opacity: 0, scale: 0.92 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-              className="relative flex h-[min(78vw,22rem)] w-[min(78vw,22rem)] items-center justify-center overflow-hidden rounded-full border border-[var(--color-sea-cyan)]/35 bg-[#051120] shadow-[0_30px_90px_rgba(0,0,0,0.8)]"
-            >
-              {avatarUrl ? (
-                <img
-                  src={avatarUrl}
-                  alt="Profile picture full view"
-                  className="h-full w-full object-cover"
+      {/* Portal full-screen DP viewer: uncropped original image, never trapped by transformed ancestors */}
+      {mounted &&
+        createPortal(
+          <AnimatePresence>
+            {viewerOpen && (avatarUrl || thumbAvatarUrl) && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.22 }}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Profile picture"
+                onClick={() => setViewerOpen(false)}
+                className="fixed inset-0 z-[80] flex items-center justify-center bg-[#01050b]/96 p-4 backdrop-blur-xl"
+                style={{
+                  paddingTop: "max(3.5rem, env(safe-area-inset-top))",
+                  paddingBottom: "max(2rem, env(safe-area-inset-bottom))",
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setViewerOpen(false)}
+                  aria-label="Close profile picture viewer"
+                  className="fixed right-4 flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.16] bg-[#040e1a]/85 text-[#f4f9fd] backdrop-blur-md transition-colors hover:border-[var(--color-sea-cyan)]/60 hover:text-[var(--color-sea-cyan)]"
+                  style={{ top: "max(1rem, env(safe-area-inset-top))" }}
+                >
+                  <X className="h-5 w-5" strokeWidth={1.7} />
+                </button>
+
+                <motion.img
+                  src={avatarUrl || thumbAvatarUrl || ""}
+                  alt="Profile picture full size"
+                  onClick={(e) => e.stopPropagation()}
+                  initial={{ opacity: 0, scale: 0.94 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                  className="max-h-full max-w-full object-contain shadow-[0_28px_90px_rgba(0,0,0,0.8)]"
                 />
-              ) : (
-                <User
-                  className="h-24 w-24 text-[var(--color-sea-cyan)]/65"
-                  strokeWidth={1.1}
-                />
-              )}
-            </motion.div>
-
-            {!avatarUrl && (
-              <p className="mt-6 text-[0.875rem] text-[var(--color-mist)]">
-                No profile photo yet.
-              </p>
+              </motion.div>
             )}
-
-            <button
-              type="button"
-              onClick={() => {
-                setViewerOpen(false);
-                fileInputRef.current?.click();
-              }}
-              className="mt-7 inline-flex min-h-[2.875rem] items-center gap-2 rounded-full border border-[var(--color-sea-cyan)]/40 bg-[#071a2d]/75 px-6 text-[0.875rem] font-medium text-[#f4f9fd] transition-colors hover:border-[var(--color-sea-cyan)]/80"
-            >
-              <Camera className="h-4 w-4 text-[var(--color-sea-cyan)]" strokeWidth={1.6} />
-              {avatarUrl ? "Change photo" : "Add photo"}
-            </button>
-          </motion.div>
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
     </section>
   );
 }

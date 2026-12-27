@@ -5,7 +5,6 @@ import {
   Plus_Jakarta_Sans,
 } from "next/font/google";
 import { AmbientBackdrop } from "@/components/layout/AmbientBackdrop";
-import { NavDrawerProvider } from "@/components/layout/NavDrawerContext";
 import { ServiceWorkerRegistrar } from "@/components/layout/ServiceWorkerRegistrar";
 import { TopNav } from "@/components/layout/TopNav";
 import "./globals.css";
@@ -61,12 +60,10 @@ export default function RootLayout({
       <body className="font-sans antialiased">
         <ServiceWorkerRegistrar />
         <AmbientBackdrop />
-        <NavDrawerProvider>
-          <div className="relative z-10 flex min-h-dvh flex-col">
-            <TopNav />
-            <main className="flex flex-1 flex-col">{children}</main>
-          </div>
-        </NavDrawerProvider>
+        <div className="relative z-10 flex min-h-dvh flex-col">
+          <main className="flex flex-1 flex-col">{children}</main>
+          <TopNav />
+        </div>
       </body>
     </html>
   );

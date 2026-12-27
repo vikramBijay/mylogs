@@ -46,8 +46,8 @@ export default function DeepWorkPage() {
 
   return (
     <div
-      className="mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center px-5 py-10 text-center sm:px-8"
-      style={{ paddingBottom: "max(3rem, env(safe-area-inset-bottom))" }}
+      className="mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center px-5 pt-10 text-center sm:px-8"
+      style={{ paddingBottom: "calc(6.5rem + env(safe-area-inset-bottom))" }}
     >
       <h1 className="sr-only">Deep Work Timer</h1>
 
@@ -162,13 +162,13 @@ export default function DeepWorkPage() {
           </g>
         </svg>
 
-        {/* Central readout */}
-        <div className="relative z-10 flex flex-col items-center">
+        {/* Central readout — compact, evenly spaced, perfectly centered clear of dial ticks */}
+        <div className="relative z-10 flex flex-col items-center justify-center">
           <div
             role="timer"
             aria-live="off"
             aria-label="Elapsed deep work time"
-            className="flex items-baseline font-mono text-[clamp(2.35rem,9vw,3.15rem)] font-light leading-none tracking-[0.04em] tabular-nums"
+            className="flex items-center justify-center gap-1 font-mono text-[clamp(1.75rem,6.2vw,2.35rem)] font-light leading-none tracking-[0.04em] tabular-nums"
           >
             <span
               className={
@@ -177,7 +177,7 @@ export default function DeepWorkPage() {
             >
               {hh}
             </span>
-            <span className="mx-0.5 text-[var(--color-mist)]/55">:</span>
+            <span className="text-[var(--color-mist)]/55">:</span>
             <span
               className={
                 isStopped ? "text-[var(--color-sea-cyan)]" : "text-[var(--color-foam)]"
@@ -185,14 +185,14 @@ export default function DeepWorkPage() {
             >
               {mm}
             </span>
-            <span className="mx-0.5 text-[var(--color-mist)]/55">:</span>
+            <span className="text-[var(--color-mist)]/55">:</span>
             <span
               className={`transition-colors duration-300 ${
                 isRunning
                   ? "text-[var(--color-sea-cyan)]"
                   : isStopped
                     ? "text-[var(--color-sea-cyan)]/90"
-                    : "text-[var(--color-foam)]/82"
+                    : "text-[var(--color-foam)]/85"
               }`}
             >
               {ss}
@@ -206,7 +206,7 @@ export default function DeepWorkPage() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.22 }}
-              className={`mt-4 text-[0.6875rem] font-medium tracking-[0.26em] ${
+              className={`mt-3 text-[0.65rem] font-medium tracking-[0.26em] ${
                 isRunning
                   ? "text-[var(--color-sea-cyan)]"
                   : isStopped
