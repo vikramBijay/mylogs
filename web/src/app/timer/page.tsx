@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Pause, Play, Square } from "lucide-react";
+import { TopNav } from "@/components/layout/TopNav";
 import { useDeepWorkTimer } from "@/hooks/useDeepWorkTimer";
 
 const RING_RADIUS = 136;
@@ -285,6 +286,8 @@ export default function DeepWorkPage() {
       <p className="mt-6 h-5 text-[0.8125rem] text-[var(--color-mist)]/72">
         {isStopped ? "Final time held · press Start for a fresh session" : ""}
       </p>
+
+      <TopNav />
     </div>
   );
 }

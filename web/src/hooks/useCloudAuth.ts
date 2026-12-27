@@ -21,8 +21,41 @@ const INITIAL_STATE: CloudAuthState = {
   error: null,
 };
 
+const UNLOCK_FLAG_KEY = "mylog_owner_unlocked";
+
+function readUnlockFlag(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  try {
+    return window.localStorage.getItem(UNLOCK_FLAG_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeUnlockFlag(unlocked: boolean): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    if (unlocked) {
+      window.localStorage.setItem(UNLOCK_FLAG_KEY, "1");
+    } else {
+      window.localStorage.removeItem(UNLOCK_FLAG_KEY);
+    }
+  } catch {
+    // Non-fatal
+  }
+}
+
 export function useCloudAuth() {
   const [state, setState] = useState<CloudAuthState>(INITIAL_STATE);
+  const [hasOfflineUnlock, setHasOfflineUnlock] = useState(false);
+
+  useEffect(() => {
+    setHasOfflineUnlock(readUnlockFlag());
+  }, []);
 
   const refresh = useCallback(async () => {
     setState((prev) => ({ ...prev, loading: true, error: null }));
@@ -35,6 +68,8 @@ export function useCloudAuth() {
 
       const payload = (await response.json()) as ApiEnvelope<SessionPayload>;
       if (!response.ok || !payload.ok) {
+        writeUnlockFlag(false);
+        setHasOfflineUnlock(false);
         setState({
           loading: false,
           authenticated: false,
@@ -47,6 +82,8 @@ export function useCloudAuth() {
         return;
       }
 
+      writeUnlockFlag(payload.data.authenticated);
+      setHasOfflineUnlock(payload.data.authenticated);
       setState({
         loading: false,
         authenticated: payload.data.authenticated,
@@ -57,7 +94,8 @@ export function useCloudAuth() {
         error: null,
       });
     } catch {
-      // Offline or API not running locally — keep local app usable without noise.
+      // Offline or API unreachable: only allow cached access if owner already logged in on this device.
+      setHasOfflineUnlock(readUnlockFlag());
       setState({
         loading: false,
         authenticated: false,
@@ -95,6 +133,8 @@ export function useCloudAuth() {
         return { ok: false as const, message };
       }
 
+      writeUnlockFlag(true);
+      setHasOfflineUnlock(true);
       setState({
         loading: false,
         authenticated: true,
@@ -121,6 +161,8 @@ export function useCloudAuth() {
     } catch {
       // Clear client state even if offline; server session expires or is revoked next reconnect.
     }
+    writeUnlockFlag(false);
+    setHasOfflineUnlock(false);
     setState((prev) => ({
       ...prev,
       authenticated: false,
@@ -136,6 +178,7 @@ export function useCloudAuth() {
 
   return {
     ...state,
+    hasOfflineUnlock,
     refresh,
     signIn,
     signOut,

@@ -4,9 +4,11 @@ import { useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { Camera, Plus } from "lucide-react";
 import { CloudSignInModal } from "@/components/auth/CloudSignInModal";
+import { OwnerLoginScreen } from "@/components/auth/OwnerLoginScreen";
 import { PhotoTile } from "@/components/gallery/PhotoTile";
 import { PostComposer } from "@/components/gallery/PostComposer";
 import { PostDetailModal } from "@/components/gallery/PostDetailModal";
+import { TopNav } from "@/components/layout/TopNav";
 import { ProfileHeader } from "@/components/profile/ProfileHeader";
 import { useCloudAuth } from "@/hooks/useCloudAuth";
 import { useMylogData } from "@/hooks/useMylogData";
@@ -36,6 +38,32 @@ export default function ProfileMemoriesPage() {
     await auth.signOut();
     await data.clearSyncedCacheOnLogout();
   };
+
+  // Strict owner gate: signed-out visitors only see the login screen.
+  // An already-authenticated owner keeps offline access if the API is unreachable.
+  const isAllowed =
+    auth.authenticated || (!auth.apiReachable && auth.hasOfflineUnlock);
+
+  if (auth.loading) {
+    return (
+      <div className="flex flex-1 items-center justify-center px-6">
+        <div
+          aria-label="Loading"
+          className="h-6 w-6 animate-spin rounded-full border border-[var(--color-sea-cyan)]/30 border-t-[var(--color-sea-cyan)]"
+        />
+      </div>
+    );
+  }
+
+  if (!isAllowed) {
+    return (
+      <OwnerLoginScreen
+        onSubmit={auth.signIn}
+        error={auth.error}
+        onClearError={auth.clearError}
+      />
+    );
+  }
 
   return (
     <div
@@ -132,6 +160,8 @@ export default function ProfileMemoriesPage() {
         error={auth.error}
         onClearError={auth.clearError}
       />
+
+      <TopNav />
     </div>
   );
 }

@@ -5,7 +5,6 @@ import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/plus-jakarta-sans";
 import { AmbientBackdrop } from "@/components/layout/AmbientBackdrop";
 import { ServiceWorkerRegistrar } from "@/components/layout/ServiceWorkerRegistrar";
-import { TopNav } from "@/components/layout/TopNav";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -36,7 +35,6 @@ export default function RootLayout({
         <AmbientBackdrop />
         <div className="relative z-10 flex min-h-dvh flex-col">
           <main className="flex flex-1 flex-col">{children}</main>
-          <TopNav />
         </div>
       </body>
     </html>
